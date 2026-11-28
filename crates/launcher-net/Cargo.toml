@@ -1,0 +1,22 @@
+[package]
+name = "launcher-net"
+description = "nmcl 下载队列、断点续传与 Mojang 元数据客户端"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+bytes = { workspace = true }
+futures = { workspace = true }
+launcher-core = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha1 = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+launcher-java = { path = "../launcher-java" }
+tempfile = { workspace = true }

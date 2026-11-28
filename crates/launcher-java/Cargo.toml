@@ -1,0 +1,13 @@
+[package]
+name = "launcher-java"
+description = "nmcl Java 运行时探测与版本匹配"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

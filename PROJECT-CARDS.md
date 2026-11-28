@@ -1,0 +1,30 @@
+<!-- deep-ptc:project-cards v1 next=R1,F13,Q1,T5 -->
+# Project cards
+
+> Maintained by Deep PTC in DeepSeek Harness: edit in a Deep PTC conversation, view 特点卡片 / Project cards.
+> User-approved settings guide this project. Features and requirements are records that can be checked and corrected.
+
+## Implemented features / 已实现功能
+<!-- card id=features kind=features rev=4 updated=2026-11-28T14:11:43.543Z -->
+
+- **F1** F1 虚拟 Cargo Workspace 根：members=crates/*、统一 [workspace.dependencies]（gpui 锁定 Zed v1.30.2 提交 610ea4b8）、release 优化配置；fmt / clippy(-D warnings) / check / test 均通过。
+- **F2** F2 launcher-core 规则引擎：allow/disallow 顺序覆盖语义，匹配 windows/osx/linux、x86/x86_64/arm/aarch64、os.version 正则与 features 开关；未知动作按 disallow 处理；Windows 系统版本经 ntdll RtlGetVersion 探测。
+- **F3** F3 launcher-core 版本元数据：解析 version_manifest_v2.json 与版本 JSON（downloads/libraries/assetIndex/javaVersion/arguments/minecraftArguments）；arguments 兼容对象与裸数组，条件参数按规则过滤；Maven 坐标与 natives 分类器解析。
+- **F4** F4 launcher-core 实例模型：Prism 兼容 instance.cfg（INI 往返、未知键保留、内存/JVM/JavaPath 强类型）与 mmc-pack.json（Vanilla/Fabric/Quilt/Forge/NeoForge/LegacyFabric/LiteLoader 识别与切换）；目录骨架、原子写入、InstanceStore 扫描容错。
+- **F5** F5 CorePaths 便携数据布局（instances/versions/libraries/assets/java/meta/cache/logs），支持 NMCL_DATA_ROOT 覆盖与系统标准目录模式。
+- **F6** F6 launcher-net 下载层：HttpTransport 抽象 + reqwest 实现（HTTP/1.1、连接/读取/总超时、UA）、Semaphore 并发队列、.part 断点续传、失败重试、SHA1 校验、mpsc 进度事件，以及 Mojang 元数据客户端。
+- **F7** F7 launcher-net 镜像源：Mirror::Official / BMCLAPI 可切换（NMCL_MIRROR），重写清单、版本 JSON、Maven 库与资源对象地址；资源索引与日志仍走官方；映射有单元测试。
+- **F8** F8 launcher-java：JAVA_HOME/PATH/注册表/Program Files 等常见目录/本地 JRE 探测，java -version 解析主版本，按 MC 需求精确或就近选择运行时。
+- **F9** F9 launcher-core 启动链路：inheritsFrom 合并与 group:artifactId(:classifier) 冲突仲裁、ModLoader 分层命名、LaunchPlan（classpath 用 std::env::join_paths、natives 现代/旧式解压与指纹复用/文件锁容错、占位符替换、下载清单与资源对象路径）。
+- **F10** F10 端到端验证：通过 BMCLAPI 下载 87 个库/客户端与 4041 个资源对象（425,684,470 字节，与索引 totalSize 一致），natives 解压 138 文件，使用本机 JDK 21 拉起 Minecraft 1.21.4 进入主菜单（已截图）。
+- **F11** F11 Phase 3A 应用层与桌面壳：launcher-auth 离线账号（AccountKind、RFC4122 v3 UUID、AccountStore 多账号/默认账号/皮肤路径、accounts.json 原子持久化）；launcher-app 事件总线与服务门面（账号事件、下载进度转发）；launcher-net 镜像失败自动回退官方（库/资源/清单/版本 JSON）；launcher-ui GPUI 主窗口（工具栏账号下拉、添加离线角色弹窗实时 UUID 预览、实例网格、状态栏）。124 测试、clippy -D warnings、fmt 全绿，窗口重启后账号恢复。
+- **F12** F12 Phase 3B 可玩闭环：launcher-app 启动状态机（Idle/Preparing/Downloading/Running(pid)）与编排（版本 JSON 缓存+VersionResolver、增量下载、natives、资源对象、Java 选择、进程拉起/终止、log4j XML 解析与 stdout/stderr 分级）；launcher-ui 动态启动/终止按钮、状态栏进度、新建实例（远程清单/正式版过滤/搜索）、编辑实例、跨平台打开文件夹、uniform_list 日志面板（着色/自动滚动/清空）。真实 1.21.4 启动与终止验证；133 测试、clippy/fmt/check/build 零警告。
+
+
+## Completed tasks / 已完成任务
+<!-- card id=tasks kind=tasks rev=4 updated=2026-11-28T14:11:47.720Z -->
+
+- **T1** [done] 在已有的 Cargo Workspace 中从零实现 Phase 1：搭建目录结构与根 Cargo.toml（membe — Phase 1 交付：虚拟 Workspace + launcher-core 六大模块（3000+ 行，42 测试全绿，clippy -D warnings / fmt / check 通过）。 (11/28)
+- **T2** [done] P2 启动链路·核心层：launcher-core 新增 version.rs（inheritsFrom 合并）、ass — P2 启动链路完成：版本合并/启动计划/并发下载/Java 探测/BMCLAPI 镜像，真实拉起 1.21.4 进主菜单；101 测试全绿。 (11/28)
+- **T3** [done] 实现 launcher-auth 离线账号体系：AccountKind（Offline/Microsoft 仅占位）、R — Phase 3A 完成：离线账号体系 + 事件总线 + 镜像自动回退 + GPUI 主窗口；124 测试全绿，截图验证弹窗/下拉/切换/重启恢复。 (11/28)
+- **T4** [done] Phase 3B：把主窗口占位按钮接通底层执行链路，形成启动/终止、新建实例、文件夹/编辑、实时日志的完整可玩闭环。 — Phase 3B 完成：启动/终止状态机与真实 1.21.4 拉起、增量下载与日志流、新建/编辑实例、打开文件夹、uniform_list 日志面板；133 测试、clippy/fmt 全绿。 (11/28)

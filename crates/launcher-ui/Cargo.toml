@@ -1,0 +1,15 @@
+[package]
+name = "launcher-ui"
+description = "nmcl GPUI 桌面界面层与主入口"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+gpui = { workspace = true }
+gpui_platform = { workspace = true }
+launcher-app = { workspace = true }
+launcher-auth = { workspace = true }
+launcher-core = { workspace = true }
+launcher-net = { workspace = true }
+tokio = { workspace = true }

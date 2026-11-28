@@ -1,0 +1,9 @@
+/target
+/data/
+*.tmp
+/.p2-data/
+.idea/
+.vscode/
+
+# Logs
+*.log

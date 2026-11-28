@@ -1,0 +1,18 @@
+[package]
+name = "launcher-app"
+description = "nmcl 应用层：事件总线、账号服务、启动编排与运行时状态"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+launcher-auth = { workspace = true }
+launcher-core = { workspace = true }
+launcher-java = { workspace = true }
+launcher-net = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

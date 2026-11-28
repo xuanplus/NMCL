@@ -1,0 +1,65 @@
+# nmcl —— 跨平台原生 Minecraft 启动器（仿 Prism Launcher）
+# Workspace 根清单：所有 crate 共享同一套依赖版本与编译配置。
+#
+# 当前阶段（Phase 1）仅包含 crates/launcher-core。后续阶段逐步加入：
+#   crates/launcher-auth  -> 微软 OAuth2 设备码流程 / 离线账号
+#   crates/launcher-net   -> 并发下载队列、Modrinth / CurseForge 客户端
+#   crates/launcher-java  -> JRE 探测 / 版本匹配
+#   crates/launcher-ui    -> GPUI 桌面界面与主入口
+
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.82"
+
+[workspace.dependencies]
+# ---- 内部 crate（随阶段推进逐个启用） ----
+launcher-core = { path = "crates/launcher-core" }
+launcher-auth = { path = "crates/launcher-auth" }
+launcher-net = { path = "crates/launcher-net" }
+launcher-java = { path = "crates/launcher-java" }
+launcher-app = { path = "crates/launcher-app" }
+# launcher-ui = { path = "crates/launcher-ui" }
+
+# ---- UI：Zed 的 GPU 加速框架 ----
+# 固定到 Zed v1.30.2（commit 610ea4b8de1c6e887f03563f067278002f41256e），
+# 官方工具链为 stable 1.98.1。升级前先核对 Entity<T> / Window / App 的实际签名。
+gpui = { git = "https://github.com/zed-industries/zed", rev = "610ea4b8de1c6e887f03563f067278002f41256e" }
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "610ea4b8de1c6e887f03563f067278002f41256e" }
+
+# ---- 错误处理 ----
+thiserror = "2"
+md-5 = "0.10"
+
+# ---- 序列化 ----
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# ---- 异步 / 网络 ----
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "io-util", "process"] }
+bytes = "1"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "webpki-roots", "stream", "json"] }
+futures = "0.3"
+
+# ---- 压缩 / 哈希 ----
+zip = { version = "9", default-features = false, features = ["deflate"] }
+sha1 = "0.11"
+
+# ---- 路径 / 日志 / 文本 ----
+directories = "6"
+regex = "1"
+tracing = "0.1"
+
+# ---- 平台相关 ----
+windows-sys = "0.61"
+
+# ---- 测试 ----
+tempfile = "3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

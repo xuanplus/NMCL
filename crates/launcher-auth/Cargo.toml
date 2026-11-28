@@ -1,0 +1,15 @@
+[package]
+name = "launcher-auth"
+description = "nmcl 离线账号体系：RFC4122 v3 离线 UUID 与多账号持久化"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+md-5 = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
