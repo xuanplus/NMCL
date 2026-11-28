@@ -14,7 +14,8 @@ use gpui::prelude::*;
 use gpui::{
     div, img, px, rgb, rgba, size, uniform_list, Animation, AnimationExt, AnyElement, App, Bounds,
     Context, Div, FocusHandle, IntoElement, KeyDownEvent, MouseButton, PathPromptOptions, Render,
-    SharedString, TitlebarOptions, UniformListScrollHandle, Window, WindowBounds, WindowOptions,
+    SharedString, TitlebarOptions, UniformListScrollHandle, Window, WindowBounds,
+    WindowControlArea, WindowOptions,
 };
 use gpui_platform::application;
 use icons::Icon;
@@ -2804,11 +2805,7 @@ impl NmclApp {
 
     fn titlebar(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Div {
         let crumb = self.crumb_label();
-        let drag = |el: Div| {
-            el.on_mouse_down(MouseButton::Left, |_, window, _| {
-                window.start_window_move();
-            })
-        };
+        let drag = |el: Div| el.window_control_area(WindowControlArea::Drag);
 
         let control = |id: &'static str, icon: Icon, danger: bool| {
             let mut button = div()
