@@ -3014,9 +3014,8 @@ impl NmclApp {
             other => other as u8,
         };
         let max_width = match self.page {
-            Page::Instances => 1400.,
             Page::Logs => 900.,
-            Page::Detail | Page::Accounts | Page::Settings => 760.,
+            Page::Instances | Page::Detail | Page::Accounts | Page::Settings => 760.,
         };
         div()
             .id("page-scroll")
