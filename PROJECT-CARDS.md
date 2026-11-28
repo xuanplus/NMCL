@@ -1,11 +1,11 @@
-<!-- deep-ptc:project-cards v1 next=R1,F18,Q1,T8 -->
+<!-- deep-ptc:project-cards v1 next=R1,F20,Q1,T9 -->
 # Project cards
 
 > Maintained by Deep PTC in DeepSeek Harness: edit in a Deep PTC conversation, view 特点卡片 / Project cards.
 > User-approved settings guide this project. Features and requirements are records that can be checked and corrected.
 
-## Implemented features / 已实现功能
-<!-- card id=features kind=features rev=6 updated=2026-11-28T15:20:15.192Z -->
+## Phase 5 整合包、设置与实例生命周期
+<!-- card id=features kind=features rev=7 updated=2026-11-28T15:45:16.718Z -->
 
 - **F1** F1 虚拟 Cargo Workspace 根：members=crates/*、统一 [workspace.dependencies]（gpui 锁定 Zed v1.30.2 提交 610ea4b8）、release 优化配置；fmt / clippy(-D warnings) / check / test 均通过。
 - **F2** F2 launcher-core 规则引擎：allow/disallow 顺序覆盖语义，匹配 windows/osx/linux、x86/x86_64/arm/aarch64、os.version 正则与 features 开关；未知动作按 disallow 处理；Windows 系统版本经 ntdll RtlGetVersion 探测。
@@ -24,10 +24,12 @@
 - **F15** F15 Phase 4B Forge/NeoForge 安装引擎：launcher-core installer 解析 install_profile/version、sided data、裸与 [maven:] 坐标、Processor 参数/类路径/MANIFEST Main-Class；launcher-net 四类加载器列表（NeoForge BMCLAPI→官方 XML，Forge BMCLAPI→官方 XML，官方失败回退）；launcher-app 下载 installer 与 70 个库、解包 data、执行 6 个 client Processor、写 versions/neoforge-21.4.161 并自动启动。真机 1.21.4+NeoForge 21.4.161 主菜单（3 mods）。
 - **F16** F16 Phase 4B 模组元数据与更新：解析 META-INF/mods.toml 与 neoforge.mods.toml（modId/displayName/version/description）；Modrinth /version_files/update SHA1 批量 POST，显式>固定>浮动优先级仲裁并去重；launcher-app 检查/下载替换并保留启停；UI 模组页检查更新、可更新徽标与更新按钮。真机 JEI 20.0.0.3→20.0.0.4 替换。
 - **F17** F17 Phase 4B UI：新建实例解锁 Forge/NeoForge 真实版本列表；首次启动自动安装并复用 .installed；状态栏与日志显示 [n/N] Running Processor 阶段；四类加载器实例卡与模组页本地计数。
+- **F18** F18 Phase 5 整合包生态：launcher-core 解析 .mrpack 索引、dependencies 推导四类加载器、客户端文件过滤、SHA1/SHA512 校验、overrides/client-overrides 覆盖与 MrpackIndex 往返；launcher-net Modrinth 整合包搜索/版本；launcher-app 在线下载/本地导入创建实例、生成 mmc-pack、并发下载 48 文件、记录来源清单并导出标准 .mrpack（46 模组）；真机 Fabulously Optimized 8.2.0 以 Fabric 41 模组进入主菜单。
+- **F19** F19 Phase 5 全局设置与生命周期：launcher.json 持久化下载源/并发 4–64/超时重试/全局 Java/内存/JVM/高对比度主题/启动后行为，保存后动态更新镜像与下载参数；新建实例继承默认内存、JVM 与 Java；UI 设置弹窗、整合包标签页、右键启动/编辑/文件夹/导出/复制/删除二次确认/图标、工具栏导出与 --launch <instance_id> 单实例拉起。
 
 
-## Completed tasks / 已完成任务
-<!-- card id=tasks kind=tasks rev=7 updated=2026-11-28T15:20:35.810Z -->
+## Phase 5 交付
+<!-- card id=tasks kind=tasks rev=8 updated=2026-11-28T15:45:16.747Z -->
 
 - **T1** [done] 在已有的 Cargo Workspace 中从零实现 Phase 1：搭建目录结构与根 Cargo.toml（membe — Phase 1 交付：虚拟 Workspace + launcher-core 六大模块（3000+ 行，42 测试全绿，clippy -D warnings / fmt / check 通过）。 (11/28)
 - **T2** [done] P2 启动链路·核心层：launcher-core 新增 version.rs（inheritsFrom 合并）、ass — P2 启动链路完成：版本合并/启动计划/并发下载/Java 探测/BMCLAPI 镜像，真实拉起 1.21.4 进主菜单；101 测试全绿。 (11/28)
@@ -36,3 +38,4 @@
 - **T5** [done] Phase 4A：实现 Fabric/Quilt 元数据客户端、加载器分层启动、实例加载器选择、分组与日志过滤、Loca — Phase 4A 完成：Fabric/Quilt 元数据与分层启动、加载器选择、分组/日志过滤、本地 Mods 与 Modrinth 依赖安装；Fabric+Sodium 真机进入主菜单，149 测试与门禁全绿，commit 933af2c 已推送。 (11/28)
 - **T6** [done] Phase 4B：Forge/NeoForge 安装器与 Processor 管线、mods.toml 解析、Modrinth 冲突仲裁与 SHA1 更新、UI 四加载器解锁；真机 NeoForge 1.21.4+JEI 进主菜单；158 测试与 fmt/clippy 全绿，代码 commit 4f449ea 已推送。
 - **T7** [done] Phase 4B：实现 Forge/NeoForge 安装器与 Processor 执行引擎，补齐四类加载器，增强模组冲 — Phase 4B 完成：Forge/NeoForge 安装器与 6 个 Processor 真机跑通，JEI 安装/更新与主菜单验证，158 测试及 fmt/clippy 全绿，commit e2c3e52 已推送。 (11/28)
+- **T8** [done] T8 Phase 5：在线/本地 .mrpack 导入与标准导出、launcher.json 全局设置、实例右键生命周期与 --launch；Fabulously Optimized 8.2.0 真机启动（Fabric 41 模组）；165 项测试、fmt/clippy 全绿，代码 commit 8891ea2 已推送。
