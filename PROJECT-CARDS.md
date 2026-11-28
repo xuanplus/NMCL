@@ -1,11 +1,11 @@
-<!-- deep-ptc:project-cards v1 next=R1,F15,Q1,T6 -->
+<!-- deep-ptc:project-cards v1 next=R1,F18,Q1,T7 -->
 # Project cards
 
 > Maintained by Deep PTC in DeepSeek Harness: edit in a Deep PTC conversation, view 特点卡片 / Project cards.
 > User-approved settings guide this project. Features and requirements are records that can be checked and corrected.
 
 ## Implemented features / 已实现功能
-<!-- card id=features kind=features rev=5 updated=2026-11-28T14:52:42.317Z -->
+<!-- card id=features kind=features rev=6 updated=2026-11-28T15:20:15.192Z -->
 
 - **F1** F1 虚拟 Cargo Workspace 根：members=crates/*、统一 [workspace.dependencies]（gpui 锁定 Zed v1.30.2 提交 610ea4b8）、release 优化配置；fmt / clippy(-D warnings) / check / test 均通过。
 - **F2** F2 launcher-core 规则引擎：allow/disallow 顺序覆盖语义，匹配 windows/osx/linux、x86/x86_64/arm/aarch64、os.version 正则与 features 开关；未知动作按 disallow 处理；Windows 系统版本经 ntdll RtlGetVersion 探测。
@@ -21,13 +21,17 @@
 - **F12** F12 Phase 3B 可玩闭环：launcher-app 启动状态机（Idle/Preparing/Downloading/Running(pid)）与编排（版本 JSON 缓存+VersionResolver、增量下载、natives、资源对象、Java 选择、进程拉起/终止、log4j XML 解析与 stdout/stderr 分级）；launcher-ui 动态启动/终止按钮、状态栏进度、新建实例（远程清单/正式版过滤/搜索）、编辑实例、跨平台打开文件夹、uniform_list 日志面板（着色/自动滚动/清空）。真实 1.21.4 启动与终止验证；133 测试、clippy/fmt/check/build 零警告。
 - **F13** F13 Phase 4A 加载器链路：launcher-net 新增 Fabric Meta v2 / Quilt Meta v3 客户端（BMCLAPI fabric-meta 优先、Quilt 无镜像自动回退官方，稳定版推导）；launcher-app 缓存 loader profile 至 versions/loader-profiles 并写 mmc-pack，启动时 base+loader 用 resolve_layered 合并、按 KnotClient/mainClass 拉起；新建实例弹窗支持原版/Fabric/Quilt 与稳定版过滤，Forge/NeoForge 预留。
 - **F14** F14 Phase 4A 模组与交互：launcher-core 本地 Mods 扫描（fabric.mod.json/quilt.mod.json）、.jar↔.jar.disabled 启停、删除；launcher-net Modrinth 搜索/版本/依赖客户端；launcher-app required 依赖 BFS 安装并 SHA1 下载；UI 侧栏真实分组计数筛选、日志按实例过滤、编辑弹窗“模组”标签（本地启停/删除 + Modrinth 搜索安装，CurseForge 仅枚举占位）。真实 Fabric+ Sodium 主菜单验证；149 测试、clippy/fmt 全绿，commit 933af2c 已推送。
+- **F15** F15 Phase 4B Forge/NeoForge 安装引擎：launcher-core installer 解析 install_profile/version、sided data、裸与 [maven:] 坐标、Processor 参数/类路径/MANIFEST Main-Class；launcher-net 四类加载器列表（NeoForge BMCLAPI→官方 XML，Forge BMCLAPI→官方 XML，官方失败回退）；launcher-app 下载 installer 与 70 个库、解包 data、执行 6 个 client Processor、写 versions/neoforge-21.4.161 并自动启动。真机 1.21.4+NeoForge 21.4.161 主菜单（3 mods）。
+- **F16** F16 Phase 4B 模组元数据与更新：解析 META-INF/mods.toml 与 neoforge.mods.toml（modId/displayName/version/description）；Modrinth /version_files/update SHA1 批量 POST，显式>固定>浮动优先级仲裁并去重；launcher-app 检查/下载替换并保留启停；UI 模组页检查更新、可更新徽标与更新按钮。真机 JEI 20.0.0.3→20.0.0.4 替换。
+- **F17** F17 Phase 4B UI：新建实例解锁 Forge/NeoForge 真实版本列表；首次启动自动安装并复用 .installed；状态栏与日志显示 [n/N] Running Processor 阶段；四类加载器实例卡与模组页本地计数。
 
 
 ## Completed tasks / 已完成任务
-<!-- card id=tasks kind=tasks rev=5 updated=2026-11-28T14:52:44.951Z -->
+<!-- card id=tasks kind=tasks rev=6 updated=2026-11-28T15:20:15.218Z -->
 
 - **T1** [done] 在已有的 Cargo Workspace 中从零实现 Phase 1：搭建目录结构与根 Cargo.toml（membe — Phase 1 交付：虚拟 Workspace + launcher-core 六大模块（3000+ 行，42 测试全绿，clippy -D warnings / fmt / check 通过）。 (11/28)
 - **T2** [done] P2 启动链路·核心层：launcher-core 新增 version.rs（inheritsFrom 合并）、ass — P2 启动链路完成：版本合并/启动计划/并发下载/Java 探测/BMCLAPI 镜像，真实拉起 1.21.4 进主菜单；101 测试全绿。 (11/28)
 - **T3** [done] 实现 launcher-auth 离线账号体系：AccountKind（Offline/Microsoft 仅占位）、R — Phase 3A 完成：离线账号体系 + 事件总线 + 镜像自动回退 + GPUI 主窗口；124 测试全绿，截图验证弹窗/下拉/切换/重启恢复。 (11/28)
 - **T4** [done] Phase 3B：把主窗口占位按钮接通底层执行链路，形成启动/终止、新建实例、文件夹/编辑、实时日志的完整可玩闭环。 — Phase 3B 完成：启动/终止状态机与真实 1.21.4 拉起、增量下载与日志流、新建/编辑实例、打开文件夹、uniform_list 日志面板；133 测试、clippy/fmt 全绿。 (11/28)
 - **T5** [done] Phase 4A：实现 Fabric/Quilt 元数据客户端、加载器分层启动、实例加载器选择、分组与日志过滤、Loca — Phase 4A 完成：Fabric/Quilt 元数据与分层启动、加载器选择、分组/日志过滤、本地 Mods 与 Modrinth 依赖安装；Fabric+Sodium 真机进入主菜单，149 测试与门禁全绿，commit 933af2c 已推送。 (11/28)
+- **T6** [done] Phase 4B：Forge/NeoForge 安装器与 Processor 管线、mods.toml 解析、Modrinth 冲突仲裁与 SHA1 更新、UI 四加载器解锁；真机 NeoForge 1.21.4+JEI 进主菜单；158 测试与 fmt/clippy 全绿，代码 commit 4f449ea 已推送。
