@@ -23,6 +23,7 @@ pub enum ThemeMode {
     #[default]
     Light,
     Dark,
+    HighContrast,
 }
 
 /// 启动游戏后启动器行为。

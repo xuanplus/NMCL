@@ -86,6 +86,23 @@ pub enum AppEvent {
         query: String,
         message: String,
     },
+    /// 光影/资源包 Modrinth 搜索结果。
+    ContentSearchLoaded {
+        request_id: u64,
+        kind: String,
+        query: String,
+        hits: Vec<ModpackHit>,
+    },
+    /// 光影/资源包搜索失败。
+    ContentSearchFailed { kind: String, message: String },
+    /// 光影/资源包安装状态。
+    ContentInstallStatus {
+        instance_id: String,
+        kind: String,
+        message: String,
+    },
+    /// 光影/资源包目录发生变化。
+    ContentChanged { instance_id: String },
     /// 模组安装进度文案。
     ModInstallStatus {
         instance_id: String,

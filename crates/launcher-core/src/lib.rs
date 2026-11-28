@@ -15,6 +15,7 @@
 //! - paths     ：便携模式与系统标准目录的数据路径布局
 
 pub mod assets;
+pub mod content;
 pub mod error;
 pub mod installer;
 pub mod instance;
@@ -31,6 +32,7 @@ pub mod version;
 pub use error::{CoreError, Result};
 
 pub use assets::{AssetIndexFile, AssetObject};
+pub use content::{remove_pack, scan_packs, toggle_pack, LocalPack, PackKind};
 pub use installer::{
     loader_profile_id, main_class_from_manifest, processor_classpath, resolve_data,
     resolve_processor_args, resolve_token, InstallDataValue, InstallProfile, InstallerBundle,

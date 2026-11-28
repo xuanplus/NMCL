@@ -16,7 +16,8 @@ use launcher_core::launch::{
 use launcher_core::mrpack::{dependencies_for, extract_overrides, read_index, verify_file_hashes};
 use launcher_core::{
     remove_mod, scan_local_mods, set_mod_enabled, CorePaths, GlobalSettings, Instance,
-    InstanceStore, LocalMod, ModLoaderKind, VersionInfo, VersionManifestV2, VersionResolver,
+    InstanceStore, LocalMod, ModLoaderKind, PackKind, VersionInfo, VersionManifestV2,
+    VersionResolver,
 };
 use launcher_java::{find_for, java_executable_for_home, probe, JavaInstallation};
 use launcher_net::{
@@ -1251,6 +1252,127 @@ impl AppService {
                     message: format!("读取整合包版本失败：{error}"),
                 }),
             }
+        });
+    }
+
+    /// 搜索光影或资源包（按实例 MC 版本过滤）。
+    pub fn search_content(&self, kind: PackKind, game_version: String, query: String) {
+        let Ok(runtime) = runtime() else {
+            return;
+        };
+        let request_id = self.next_request_id();
+        let service = self.clone();
+        runtime.spawn(async move {
+            let client = ModrinthClient::new(service.transport.as_ref(), game_version, None);
+            let kind_name = kind.project_type().to_string();
+            match client.search_content(kind.project_type(), &query, 20).await {
+                Ok(hits) => service.events.emit(AppEvent::ContentSearchLoaded {
+                    request_id,
+                    kind: kind_name,
+                    query,
+                    hits,
+                }),
+                Err(error) => service.events.emit(AppEvent::ContentSearchFailed {
+                    kind: kind_name,
+                    message: error.to_string(),
+                }),
+            }
+        });
+    }
+
+    /// 下载并安装 Modrinth 光影/资源包到实例对应目录。
+    pub fn install_content(&self, instance: Instance, kind: PackKind, project_id: String) {
+        let Ok(runtime) = runtime() else {
+            return;
+        };
+        let service = self.clone();
+        runtime.spawn(async move {
+            let key = instance_key(&instance);
+            let kind_name = kind.project_type().to_string();
+            let Some(game_version) = instance.minecraft_version().map(str::to_string) else {
+                service.events.emit(AppEvent::ContentInstallStatus {
+                    instance_id: key,
+                    kind: kind_name,
+                    message: "实例缺少 Minecraft 版本".to_string(),
+                });
+                return;
+            };
+            let client = ModrinthClient::new(service.transport.as_ref(), game_version, None);
+            let versions = match client.project_versions(&project_id).await {
+                Ok(versions) => versions,
+                Err(error) => {
+                    service.events.emit(AppEvent::ContentInstallStatus {
+                        instance_id: key,
+                        kind: kind_name,
+                        message: format!("读取版本失败：{error}"),
+                    });
+                    return;
+                }
+            };
+            let Some(version) = versions.into_iter().next() else {
+                service.events.emit(AppEvent::ContentInstallStatus {
+                    instance_id: key,
+                    kind: kind_name,
+                    message: "没有适配当前 MC 版本的下载".to_string(),
+                });
+                return;
+            };
+            let Some(filename) = Path::new(&version.file.filename)
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+            else {
+                service.events.emit(AppEvent::ContentInstallStatus {
+                    instance_id: key,
+                    kind: kind_name,
+                    message: "下载文件名无效".to_string(),
+                });
+                return;
+            };
+            let directory = instance.minecraft_dir().join(kind.directory());
+            if let Err(error) = tokio::fs::create_dir_all(&directory).await {
+                service.events.emit(AppEvent::ContentInstallStatus {
+                    instance_id: key,
+                    kind: kind_name,
+                    message: format!("创建目录失败：{error}"),
+                });
+                return;
+            }
+            service.events.emit(AppEvent::ContentInstallStatus {
+                instance_id: key.clone(),
+                kind: kind_name.clone(),
+                message: format!("正在下载 {}…", version.file.filename),
+            });
+            let mut task = DownloadTask::new(
+                filename.clone(),
+                version.file.url.clone(),
+                directory.join(&filename),
+            );
+            if let Some(sha1) = version.file.sha1.clone() {
+                task = task.with_sha1(sha1);
+            }
+            if version.file.size > 0 {
+                task = task.with_size(version.file.size);
+            }
+            let report = Downloader::new(service.transport.clone(), service.download_options())
+                .run(vec![task], None)
+                .await;
+            let message = if report.is_success() {
+                format!("已安装 {}", version.file.filename)
+            } else {
+                report
+                    .failed
+                    .first()
+                    .map(|failure| format!("安装失败：{}", failure.message))
+                    .unwrap_or_else(|| "安装失败".to_string())
+            };
+            service.events.emit(AppEvent::ContentInstallStatus {
+                instance_id: key.clone(),
+                kind: kind_name,
+                message,
+            });
+            service
+                .events
+                .emit(AppEvent::ContentChanged { instance_id: key });
         });
     }
 

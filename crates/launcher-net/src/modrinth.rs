@@ -147,7 +147,8 @@ impl<'a> ModrinthClient<'a> {
         if let Some(loader) = self.loader {
             facets.push(format!("categories:{}", loader.as_str()));
         }
-        let facets = to_json(&[facets])?;
+        let facets: Vec<Vec<String>> = facets.into_iter().map(|facet| vec![facet]).collect();
+        let facets = to_json(&facets)?;
         let url = format!(
             "{API_BASE}/search?query={}&limit={}&facets={}",
             encode_component(query.trim()),
@@ -184,6 +185,43 @@ impl<'a> ModrinthClient<'a> {
         let bytes = collect_bytes(self.transport, &url).await?;
         let response: SearchResponse = serde_json::from_slice(&bytes)
             .map_err(|error| NetError::json("Modrinth 整合包搜索", error))?;
+        Ok(response
+            .hits
+            .into_iter()
+            .filter(|hit| !hit.project_id.trim().is_empty())
+            .map(|hit| ModpackHit {
+                project_id: hit.project_id,
+                slug: hit.slug,
+                title: hit.title,
+                description: hit.description,
+                author: hit.author,
+                downloads: hit.downloads,
+                icon_url: hit.icon_url.filter(|url| !url.trim().is_empty()),
+                versions: hit.versions,
+            })
+            .collect())
+    }
+
+    /// 搜索光影或资源包项目（按 project_type 与当前 MC 版本过滤）。
+    pub async fn search_content(
+        &self,
+        project_type: &str,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<ModpackHit>> {
+        let facets = to_json(&[
+            vec![format!("project_type:{project_type}")],
+            vec![format!("versions:{}", self.game_version)],
+        ])?;
+        let url = format!(
+            "{API_BASE}/search?query={}&limit={}&facets={}",
+            encode_component(query.trim()),
+            limit.clamp(1, 50),
+            encode_component(&facets)
+        );
+        let bytes = collect_bytes(self.transport, &url).await?;
+        let response: SearchResponse = serde_json::from_slice(&bytes)
+            .map_err(|error| NetError::json("Modrinth 内容搜索", error))?;
         Ok(response
             .hits
             .into_iter()
@@ -453,6 +491,25 @@ mod tests {
         assert!(url.contains("versions%3A1.21.4"));
         assert!(url.contains("categories%3Afabric"));
         assert!(url.contains("query=sodium"));
+    }
+
+    #[tokio::test]
+    async fn searches_content_with_nested_project_facets() {
+        let transport = MockTransport::new();
+        transport.push_json(&serde_json::from_str::<serde_json::Value>(SEARCH).expect("JSON"));
+        let client = ModrinthClient::new(&transport, "1.21.4", None);
+        let hits = client
+            .search_content("resourcepack", "", 5)
+            .await
+            .expect("搜索");
+        assert_eq!(hits.len(), 1);
+        let url = &transport.urls()[0];
+        assert!(
+            url.contains(
+                "%5B%5B%22project_type%3Aresourcepack%22%5D%2C%5B%22versions%3A1.21.4%22%5D%5D"
+            ),
+            "facets 必须是并按项目类型与版本分组：{url}"
+        );
     }
 
     #[tokio::test]
