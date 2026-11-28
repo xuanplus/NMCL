@@ -1,11 +1,11 @@
-<!-- deep-ptc:project-cards v1 next=R1,F31,Q1,T18 -->
+<!-- deep-ptc:project-cards v1 next=R1,F32,Q1,T18 -->
 # Project cards
 
 > Maintained by Deep PTC in DeepSeek Harness: edit in a Deep PTC conversation, view 特点卡片 / Project cards.
 > User-approved settings guide this project. Features and requirements are records that can be checked and corrected.
 
 ## Phase 6A Win11 单页导航、三主题与光影/资源包管理
-<!-- card id=features kind=features rev=15 updated=2026-11-28T17:43:12.166Z -->
+<!-- card id=features kind=features rev=16 updated=2026-11-28T17:46:57.400Z -->
 
 - **F1** F1 虚拟 Cargo Workspace 根：members=crates/*、统一 [workspace.dependencies]（gpui 锁定 Zed v1.30.2 提交 610ea4b8）、release 优化配置；fmt / clippy(-D warnings) / check / test 均通过。
 - **F2** F2 launcher-core 规则引擎：allow/disallow 顺序覆盖语义，匹配 windows/osx/linux、x86/x86_64/arm/aarch64、os.version 正则与 features 开关；未知动作按 disallow 处理；Windows 系统版本经 ntdll RtlGetVersion 探测。
@@ -37,6 +37,7 @@
 - **F28** F28 Phase 6B.4 内容添加菜单与描述渐隐：模组/资源包/光影 Tab 工具条统一提供添加按钮及「下载新的 / 从本地导入」下拉；下载走现有 Modrinth 弹窗（模组搜索迁入弹窗），本地导入多选 zip/文件夹（模组为 jar）并落到对应目录、跳过重名与不支持格式；模组描述固定单行，超出尾部 44px 渐隐到表面色。
 - **F29** F29 Phase 6B.5 下拉浮层修复：移除游戏实例页工具栏「整合包」入口；内容添加菜单移出工具条、放到 Tab 内容末尾以绝对定位绘制在列表之上，避免被行内容覆盖而显得透明；宽度随菜单项内容自适应，展开仅做 120ms 位移过渡，背景保持不透明；模组描述渐隐改用页面底色 token。
 - **F30** F30 非日志 Tab 宽度统一：游戏实例页由 1400px 收敛到 760px，与账号、实例详情、全局设置一致并居中；运行日志保持 900px。
+- **F31** F31 自绘标题栏拖拽：标题区改用 WindowControlArea::Drag 命中测试，Windows 由系统返回 HTCAPTION 并原生拖动；品牌区与面包屑区均可拖，窗口控制按钮仍独立点击。
 
 
 ## Phase 5 交付
