@@ -1,4 +1,4 @@
-<!-- deep-ptc:project-cards v1 next=R1,F29,Q1,T16 -->
+<!-- deep-ptc:project-cards v1 next=R1,F29,Q1,T17 -->
 # Project cards
 
 > Maintained by Deep PTC in DeepSeek Harness: edit in a Deep PTC conversation, view 特点卡片 / Project cards.
@@ -38,7 +38,7 @@
 
 
 ## Phase 5 交付
-<!-- card id=tasks kind=tasks rev=15 updated=2026-11-28T17:16:55.483Z -->
+<!-- card id=tasks kind=tasks rev=16 updated=2026-11-28T17:29:32.548Z -->
 
 - **T1** [done] 在已有的 Cargo Workspace 中从零实现 Phase 1：搭建目录结构与根 Cargo.toml（membe — Phase 1 交付：虚拟 Workspace + launcher-core 六大模块（3000+ 行，42 测试全绿，clippy -D warnings / fmt / check 通过）。 (11/28)
 - **T2** [done] P2 启动链路·核心层：launcher-core 新增 version.rs（inheritsFrom 合并）、ass — P2 启动链路完成：版本合并/启动计划/并发下载/Java 探测/BMCLAPI 镜像，真实拉起 1.21.4 进主菜单；101 测试全绿。 (11/28)
@@ -55,3 +55,4 @@
 - **T13** [done] G29 继续打磨 launcher-ui：Tab 内容居中、内容图标改为矢量/来源图标、增强 hover 过渡、整合包导 — Phase 6B.1 完成：Tab 居中、内容/来源图标、卡片 hover 过渡、整合包底部导入条与版本选中、设置分隔与数字列对齐；fmt/clippy 全绿、170 测试通过，commit b99c4db + 22128b3 已推送，窗口运行中。 (11/29)
 - **T14** [done] G30 实例页改为居中列表，整合包版本行精简，右键菜单分组，移除实例页副标题并让状态栏显示已安装实例数。 — Phase 6B.2 完成：实例页改为 900px 居中单列列表，版本行精简为单行版本号，右键菜单加分隔线，标题副标题移除，状态栏显示已安装实例数；fmt/clippy 全绿、测试通过，commit d18ef6c 已推送。 (11/29)
 - **T15** [done] G31 删除实例分组功能，移除实例列表及相关界面中的分组字段与筛选。 — 移除实例分组 UI：列表不再显示分组，创建/编辑不再提供分组输入，侧栏无分组筛选；保留 instance.cfg group 字段兼容旧数据。fmt/clippy/测试全绿，commit 23da9ae 已推送。 (11/29)
+- **T16** [done] G32 模组、资源包、光影 Tab 的添加功能改为按钮下拉（下载新的/从本地导入），描述单行渐隐截断。 — Phase 6B.4 完成：模组/资源包/光影统一添加按钮与下载/本地导入下拉，模组搜索迁入弹窗，导入落盘与重名/格式校验，模组描述单行渐隐；fmt/clippy 全绿、172 测试通过，commit 409ae98 已推送。 (11/29)

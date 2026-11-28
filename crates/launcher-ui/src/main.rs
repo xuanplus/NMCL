@@ -3106,11 +3106,6 @@ impl NmclApp {
                                     })),
                             )
                             .child(self.secondary_action(
-                                "整合包",
-                                "instances-pack",
-                                cx.listener(|this, _, _, cx| this.open_packs(cx)),
-                            ))
-                            .child(self.secondary_action(
                                 "导出",
                                 "instances-export",
                                 cx.listener(|this, _, window, cx| this.export_selected(window, cx)),
@@ -4979,7 +4974,24 @@ impl NmclApp {
                                                 cx.notify();
                                             })),
                                     )
-                                    .children(menu),
+                                    .children(menu.map(|menu| {
+                                        div()
+                                            .absolute()
+                                            .top(px(34.))
+                                            .right(px(0.))
+                                            .w(px(168.))
+                                            .child(menu)
+                                            .with_animation(
+                                                SharedString::from(format!(
+                                                    "content-menu-{}",
+                                                    kind.label()
+                                                )),
+                                                Animation::new(Duration::from_millis(120)),
+                                                |el, delta| {
+                                                    el.opacity(delta).mt(px((1.0 - delta) * -4.0))
+                                                },
+                                            )
+                                    })),
                             )
                             .child(
                                 div()
@@ -7403,7 +7415,21 @@ impl NmclApp {
                                                 cx.notify();
                                             })),
                                     )
-                                    .children(menu),
+                                    .children(menu.map(|menu| {
+                                        div()
+                                            .absolute()
+                                            .top(px(34.))
+                                            .right(px(0.))
+                                            .w(px(168.))
+                                            .child(menu)
+                                            .with_animation(
+                                                "mod-add-menu",
+                                                Animation::new(Duration::from_millis(120)),
+                                                |el, delta| {
+                                                    el.opacity(delta).mt(px((1.0 - delta) * -4.0))
+                                                },
+                                            )
+                                    })),
                             )
                             .child(
                                 div()
@@ -7971,8 +7997,8 @@ fn faded_description(text: String) -> Div {
             line.child(div().absolute().top_0().right_0().h(px(16.)).w(px(44.)).bg(
                 gpui::linear_gradient(
                     90.,
-                    gpui::linear_color_stop(rgb(theme_surface()).opacity(0.0), 0.0),
-                    gpui::linear_color_stop(rgb(theme_surface()), 1.0),
+                    gpui::linear_color_stop(rgb(theme_bg()).opacity(0.0), 0.0),
+                    gpui::linear_color_stop(rgb(theme_bg()), 1.0),
                 ),
             ))
         })
