@@ -20,6 +20,7 @@ pub mod instance;
 pub mod launch;
 pub mod manifest;
 pub mod modloader;
+pub mod mods;
 pub mod paths;
 pub mod rules;
 pub mod version;
@@ -40,6 +41,10 @@ pub use manifest::{
     MavenCoordinate, VersionDownloads, VersionInfo, VersionManifestV2, VersionSummary, VersionType,
 };
 pub use modloader::{Loader, ModLoader};
+pub use mods::{
+    read_mod_metadata, remove_mod, scan_local_mods, set_mod_enabled, LocalMod, ModMetadata,
+    ModPlatform,
+};
 pub use paths::CorePaths;
 pub use rules::{is_allowed, Arch, OsEnvironment, OsName, Rule, RuleAction, RuleSet};
 pub use version::{VersionResolver, VersionSource};

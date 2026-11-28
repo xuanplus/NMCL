@@ -35,4 +35,7 @@ pub enum AppError {
 
     #[error("进程终止失败：{0}")]
     Terminate(String),
+
+    #[error("模组操作失败：{0}")]
+    Mods(String),
 }

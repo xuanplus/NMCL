@@ -17,8 +17,8 @@ use launcher_app::{
 };
 use launcher_auth::{offline_uuid, Account};
 use launcher_core::instance::split_shell_like;
-use launcher_core::{CorePaths, Instance, InstanceStore};
-use launcher_net::Mirror;
+use launcher_core::{CorePaths, Instance, InstanceStore, LocalMod, ModLoaderKind};
+use launcher_net::{LoaderVersion, Mirror, ModrinthSearchHit};
 use tokio::sync::broadcast;
 
 const BG: u32 = 0xf4f6fb;
@@ -50,6 +50,45 @@ enum TextField {
     EditMin,
     EditMax,
     EditJvm,
+    ModQuery,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LoaderChoice {
+    Vanilla,
+    Fabric,
+    Quilt,
+}
+
+impl LoaderChoice {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Vanilla => "原版 (None)",
+            Self::Fabric => "Fabric",
+            Self::Quilt => "Quilt",
+        }
+    }
+
+    fn kind(self) -> Option<ModLoaderKind> {
+        match self {
+            Self::Vanilla => None,
+            Self::Fabric => Some(ModLoaderKind::Fabric),
+            Self::Quilt => Some(ModLoaderKind::Quilt),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EditTab {
+    Settings,
+    Mods,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum GroupFilter {
+    All,
+    Named(String),
+    Ungrouped,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -63,6 +102,7 @@ enum VersionsState {
 
 #[derive(Debug, Clone)]
 struct LogLine {
+    instance_id: String,
     level: LogLevel,
     text: String,
 }
@@ -95,6 +135,13 @@ struct NmclApp {
     add_versions: Vec<VersionOption>,
     versions_state: VersionsState,
     add_selected_version: Option<String>,
+    add_loader: LoaderChoice,
+    add_loader_versions: Vec<LoaderVersion>,
+    add_loader_state: VersionsState,
+    add_loader_selected: Option<String>,
+    add_loader_stable_only: bool,
+
+    group_filter: GroupFilter,
 
     show_edit: bool,
     edit_root: Option<PathBuf>,
@@ -106,6 +153,12 @@ struct NmclApp {
     edit_java_path: Option<PathBuf>,
     java_options: Vec<JavaOption>,
     java_loading: bool,
+    edit_tab: EditTab,
+    local_mods: Vec<LocalMod>,
+    mod_search_query: String,
+    mod_search_results: Vec<ModrinthSearchHit>,
+    mod_search_loading: bool,
+    mod_install_status: Option<String>,
 
     show_logs: bool,
     auto_scroll: bool,
@@ -114,6 +167,8 @@ struct NmclApp {
     log_info: usize,
     log_warn: usize,
     log_error: usize,
+    log_filter: Option<String>,
+    show_log_filter: bool,
 
     active_field: Option<TextField>,
     text_focus: FocusHandle,
@@ -180,6 +235,12 @@ impl NmclApp {
             add_versions: Vec::new(),
             versions_state: VersionsState::Idle,
             add_selected_version: None,
+            add_loader: LoaderChoice::Vanilla,
+            add_loader_versions: Vec::new(),
+            add_loader_state: VersionsState::Idle,
+            add_loader_selected: None,
+            add_loader_stable_only: true,
+            group_filter: GroupFilter::All,
             show_edit: false,
             edit_root: None,
             edit_name: String::new(),
@@ -190,6 +251,12 @@ impl NmclApp {
             edit_java_path: None,
             java_options: Vec::new(),
             java_loading: false,
+            edit_tab: EditTab::Settings,
+            local_mods: Vec::new(),
+            mod_search_query: String::new(),
+            mod_search_results: Vec::new(),
+            mod_search_loading: false,
+            mod_install_status: None,
             show_logs: false,
             auto_scroll: true,
             logs: Rc::new(RefCell::new(Vec::new())),
@@ -197,6 +264,8 @@ impl NmclApp {
             log_info: 0,
             log_warn: 0,
             log_error: 0,
+            log_filter: None,
+            show_log_filter: false,
             active_field: None,
             text_focus: cx.focus_handle(),
         }
@@ -229,10 +298,18 @@ impl NmclApp {
                 }
                 self.progress = Some(ProgressView { completed, total });
             }
-            AppEvent::Log { level, line, .. } => {
+            AppEvent::Log {
+                instance_id,
+                level,
+                line,
+            } => {
                 {
                     let mut logs = self.logs.borrow_mut();
-                    logs.push(LogLine { level, text: line });
+                    logs.push(LogLine {
+                        instance_id,
+                        level,
+                        text: line,
+                    });
                     let overflow = logs.len().saturating_sub(5000);
                     if overflow > 0 {
                         logs.drain(0..overflow);
@@ -289,6 +366,97 @@ impl NmclApp {
                 self.java_loading = false;
                 self.java_options = options;
             }
+            AppEvent::LoaderVersionsLoaded {
+                loader,
+                game_version,
+                versions,
+            } => {
+                let current_loader = match self.add_loader {
+                    LoaderChoice::Fabric => "fabric",
+                    LoaderChoice::Quilt => "quilt",
+                    LoaderChoice::Vanilla => "",
+                };
+                let current_game = self.add_selected_version.clone().unwrap_or_default();
+                if self.show_add_instance
+                    && loader == current_loader
+                    && game_version == current_game
+                {
+                    self.add_loader_state = VersionsState::Loaded;
+                    self.status = format!(
+                        "{} 已加载 {} 个加载器版本",
+                        match self.add_loader {
+                            LoaderChoice::Fabric => "Fabric",
+                            LoaderChoice::Quilt => "Quilt",
+                            LoaderChoice::Vanilla => "原版",
+                        },
+                        versions.len()
+                    );
+                    self.add_loader_versions = versions;
+                    if self.add_loader_selected.is_none() {
+                        self.add_loader_selected = self
+                            .add_loader_versions
+                            .iter()
+                            .find(|version| version.stable)
+                            .or_else(|| self.add_loader_versions.first())
+                            .map(|version| version.version.clone());
+                    }
+                }
+            }
+            AppEvent::LoaderVersionsFailed {
+                loader,
+                game_version,
+                message,
+            } => {
+                let current_loader = match self.add_loader {
+                    LoaderChoice::Fabric => "fabric",
+                    LoaderChoice::Quilt => "quilt",
+                    LoaderChoice::Vanilla => "",
+                };
+                if self.show_add_instance
+                    && loader == current_loader
+                    && game_version == self.add_selected_version.clone().unwrap_or_default()
+                {
+                    self.add_loader_state = VersionsState::Failed(message.clone());
+                    self.status = format!("加载器版本加载失败：{message}");
+                }
+            }
+            AppEvent::ModSearchLoaded { query, hits, .. } => {
+                self.mod_search_loading = false;
+                self.status = format!("Modrinth「{query}」找到 {} 个结果", hits.len());
+                self.mod_search_results = hits;
+            }
+            AppEvent::ModSearchFailed { message, .. } => {
+                self.mod_search_loading = false;
+                self.status = format!("Modrinth 搜索失败：{message}");
+            }
+            AppEvent::ModInstallStatus {
+                instance_id,
+                message,
+            } => {
+                if self.edit_instance_key().as_deref() == Some(instance_id.as_str()) {
+                    self.mod_install_status = Some(message.clone());
+                }
+                self.status = message;
+            }
+            AppEvent::ModInstallFinished {
+                instance_id,
+                installed,
+                skipped,
+                failed,
+                message,
+            } => {
+                if self.edit_instance_key().as_deref() == Some(instance_id.as_str()) {
+                    self.mod_install_status = Some(message.clone());
+                    self.reload_local_mods();
+                }
+                self.status =
+                    format!("{message}（新增 {installed}，跳过 {skipped}，失败 {failed}）");
+            }
+            AppEvent::ModsChanged { instance_id } => {
+                if self.edit_instance_key().as_deref() == Some(instance_id.as_str()) {
+                    self.reload_local_mods();
+                }
+            }
             AppEvent::InstancesChanged => self.reload_instances(),
             AppEvent::Status(message) => self.status = message,
         }
@@ -333,12 +501,93 @@ impl NmclApp {
             .unwrap_or_else(|| "未选择实例".to_string())
     }
 
+    fn filtered_instances(&self) -> Vec<Instance> {
+        self.instances
+            .iter()
+            .filter(|instance| match &self.group_filter {
+                GroupFilter::All => true,
+                GroupFilter::Named(group) => {
+                    instance.config().group.as_deref() == Some(group.as_str())
+                }
+                GroupFilter::Ungrouped => instance
+                    .config()
+                    .group
+                    .as_deref()
+                    .map(str::trim)
+                    .map(str::is_empty)
+                    .unwrap_or(true),
+            })
+            .cloned()
+            .collect()
+    }
+
+    fn instance_groups(&self) -> Vec<(String, usize)> {
+        let mut counts: HashMap<String, usize> = HashMap::new();
+        for instance in &self.instances {
+            let group = instance
+                .config()
+                .group
+                .as_deref()
+                .map(str::trim)
+                .filter(|group| !group.is_empty())
+                .unwrap_or("未分组")
+                .to_string();
+            *counts.entry(group).or_insert(0) += 1;
+        }
+        let mut groups: Vec<(String, usize)> = counts.into_iter().collect();
+        groups.sort_by(|left, right| {
+            (left.0 == "未分组")
+                .cmp(&(right.0 == "未分组"))
+                .then_with(|| left.0.cmp(&right.0))
+        });
+        groups
+    }
+
+    fn edit_instance_key(&self) -> Option<String> {
+        let root = self.edit_root.as_ref()?;
+        Instance::open(root)
+            .ok()
+            .map(|instance| instance_key(&instance))
+    }
+
+    fn current_edit_instance(&self) -> Option<Instance> {
+        self.edit_root
+            .as_ref()
+            .and_then(|root| Instance::open(root).ok())
+    }
+
+    fn reload_local_mods(&mut self) {
+        let Some(instance) = self.current_edit_instance() else {
+            self.local_mods.clear();
+            return;
+        };
+        match self.service.local_mods(&instance) {
+            Ok(mods) => self.local_mods = mods,
+            Err(error) => self.status = format!("读取本地模组失败：{error}"),
+        }
+    }
+
     fn active_name(&self) -> String {
         self.active_id
             .as_deref()
             .and_then(|id| self.accounts.iter().find(|account| account.id == id))
             .map(|account| account.username.clone())
             .unwrap_or_else(|| "未选择账号".to_string())
+    }
+
+    fn instance_label(&self, id: &str) -> String {
+        self.instances
+            .iter()
+            .find(|instance| instance_key(instance) == id)
+            .map(|instance| instance.name().to_string())
+            .unwrap_or_else(|| id.to_string())
+    }
+
+    fn log_filter_label(&self) -> String {
+        self.log_filter
+            .as_deref()
+            .map(|id| self.instance_label(id))
+            .unwrap_or_else(|| "全部实例".to_string())
     }
 
     fn state_of(&self, instance: &Instance) -> InstanceState {
@@ -420,6 +669,8 @@ impl NmclApp {
         match self.service.start_launch(instance, account) {
             Ok(()) => {
                 self.show_logs = true;
+                self.log_filter = Some(key);
+                self.show_log_filter = false;
                 self.log_scroll.scroll_to_bottom();
             }
             Err(error) => self.status = format!("无法启动：{error}"),
@@ -453,6 +704,10 @@ impl NmclApp {
         self.add_search.clear();
         self.add_release_only = true;
         self.add_selected_version = None;
+        self.add_loader = LoaderChoice::Vanilla;
+        self.add_loader_versions.clear();
+        self.add_loader_state = VersionsState::Idle;
+        self.add_loader_selected = None;
         self.active_field = Some(TextField::AddName);
         if !matches!(
             self.versions_state,
@@ -488,6 +743,110 @@ impl NmclApp {
         if self.add_name.trim().is_empty() {
             self.add_name = id.to_string();
         }
+        self.add_loader_versions.clear();
+        self.add_loader_selected = None;
+        if self.add_loader != LoaderChoice::Vanilla {
+            self.reload_add_loader_versions(cx);
+        }
+        cx.notify();
+    }
+
+    fn choose_loader(&mut self, choice: LoaderChoice, cx: &mut Context<Self>) {
+        if self.add_loader == choice {
+            return;
+        }
+        self.add_loader = choice;
+        self.add_loader_versions.clear();
+        self.add_loader_selected = None;
+        self.add_loader_state = VersionsState::Idle;
+        if choice != LoaderChoice::Vanilla {
+            self.reload_add_loader_versions(cx);
+        }
+        cx.notify();
+    }
+
+    fn reload_add_loader_versions(&mut self, cx: &mut Context<Self>) {
+        let Some(kind) = self.add_loader.kind() else {
+            return;
+        };
+        let Some(game) = self.add_selected_version.clone() else {
+            return;
+        };
+        self.add_loader_state = VersionsState::Loading;
+        self.add_loader_selected = None;
+        self.service.load_loader_versions(kind, &game);
+        self.status = format!("正在获取 {} 加载器版本…", self.add_loader.label());
+        cx.notify();
+    }
+
+    fn filtered_loader_versions(&self) -> Vec<LoaderVersion> {
+        self.add_loader_versions
+            .iter()
+            .filter(|version| !self.add_loader_stable_only || version.stable)
+            .cloned()
+            .collect()
+    }
+
+    fn run_mod_search(&mut self, cx: &mut Context<Self>) {
+        let Some(instance) = self.current_edit_instance() else {
+            return;
+        };
+        let query = self.mod_search_query.trim().to_string();
+        if query.is_empty() {
+            self.status = "请输入 Modrinth 搜索关键词".to_string();
+            cx.notify();
+            return;
+        }
+        self.mod_search_loading = true;
+        self.mod_search_results.clear();
+        self.mod_install_status = None;
+        self.service.search_mods(instance, query.clone());
+        self.status = format!("正在搜索 Modrinth：{query}");
+        cx.notify();
+    }
+
+    fn install_mod(&mut self, project_id: &str, cx: &mut Context<Self>) {
+        let Some(instance) = self.current_edit_instance() else {
+            return;
+        };
+        self.mod_install_status = Some("正在安装（含必需依赖）…".to_string());
+        self.service.install_mod(instance, project_id.to_string());
+        self.status = "正在安装 Modrinth 模组…".to_string();
+        cx.notify();
+    }
+
+    fn toggle_local_mod(&mut self, path: &Path, enabled: bool, cx: &mut Context<Self>) {
+        let Some(instance) = self.current_edit_instance() else {
+            return;
+        };
+        match self.service.set_local_mod_enabled(&instance, path, enabled) {
+            Ok(new_path) => {
+                self.status = format!(
+                    "已{}：{}",
+                    if enabled { "启用" } else { "禁用" },
+                    new_path
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_default()
+                );
+                self.reload_local_mods();
+            }
+            Err(error) => self.status = format!("模组操作失败：{error}"),
+        }
+        cx.notify();
+    }
+
+    fn delete_local_mod(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let Some(instance) = self.current_edit_instance() else {
+            return;
+        };
+        match self.service.delete_local_mod(&instance, path) {
+            Ok(()) => {
+                self.status = "已删除模组".to_string();
+                self.reload_local_mods();
+            }
+            Err(error) => self.status = format!("删除模组失败：{error}"),
+        }
         cx.notify();
     }
 
@@ -505,15 +864,36 @@ impl NmclApp {
             return;
         }
         let group = self.add_group.trim();
-        match self.service.create_instance(
-            &name,
-            &version,
-            if group.is_empty() { None } else { Some(group) },
-        ) {
+        let group = if group.is_empty() { None } else { Some(group) };
+        let created = if self.add_loader == LoaderChoice::Vanilla {
+            self.service.create_instance(&name, &version, group)
+        } else {
+            let Some(loader_version) = self.add_loader_selected.clone() else {
+                self.status = format!("请选择 {} 加载器版本", self.add_loader.label());
+                cx.notify();
+                return;
+            };
+            self.service.create_modded_instance(
+                &name,
+                &version,
+                group,
+                self.add_loader.kind().expect("非原版加载器"),
+                &loader_version,
+            )
+        };
+        match created {
             Ok(instance) => {
                 self.reload_instances();
                 self.selected_id = Some(instance_key(&instance));
-                self.status = format!("已创建实例「{name}」（{version}）");
+                let loader_label = match self.add_loader {
+                    LoaderChoice::Vanilla => "原版".to_string(),
+                    choice => format!(
+                        "{} {}",
+                        choice.label(),
+                        self.add_loader_selected.clone().unwrap_or_default()
+                    ),
+                };
+                self.status = format!("已创建实例「{name}」（{version} · {loader_label}）");
                 self.show_add_instance = false;
                 self.active_field = None;
             }
@@ -538,6 +918,11 @@ impl NmclApp {
         self.edit_java_path = config.java_path.clone();
         self.show_edit = true;
         self.show_accounts = false;
+        self.edit_tab = EditTab::Settings;
+        self.mod_search_query.clear();
+        self.mod_search_results.clear();
+        self.mod_install_status = None;
+        self.reload_local_mods();
         self.active_field = Some(TextField::EditName);
         if self.java_options.is_empty() && !self.java_loading {
             self.java_loading = true;
@@ -638,7 +1023,13 @@ impl NmclApp {
                 } else if self.show_add_instance {
                     self.create_instance(cx);
                 } else if self.show_edit {
-                    self.save_edit(cx);
+                    if self.edit_tab == EditTab::Mods
+                        && self.active_field == Some(TextField::ModQuery)
+                    {
+                        self.run_mod_search(cx);
+                    } else {
+                        self.save_edit(cx);
+                    }
                 }
                 return;
             }
@@ -669,6 +1060,7 @@ impl NmclApp {
             TextField::EditMin => Some(&mut self.edit_min),
             TextField::EditMax => Some(&mut self.edit_max),
             TextField::EditJvm => Some(&mut self.edit_jvm),
+            TextField::ModQuery => Some(&mut self.mod_search_query),
         }
     }
 
@@ -902,18 +1294,25 @@ impl NmclApp {
     }
 
     fn sidebar(&mut self, cx: &mut Context<Self>) -> Div {
-        let item = |label: &str, selected: bool| {
+        let item = |label: &str, selected: bool, count: usize| {
             let base = div()
                 .id(SharedString::from(format!("side-{label}")))
                 .h(px(32.))
                 .px(px(10.))
                 .flex()
                 .items_center()
+                .justify_between()
                 .gap(px(8.))
                 .rounded_md()
                 .text_sm()
                 .cursor_pointer()
-                .child(label.to_string());
+                .child(div().truncate().child(label.to_string()))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(MUTED))
+                        .child(count.to_string()),
+                );
             if selected {
                 base.bg(rgb(0xdbe9ff)).text_color(rgb(0x1d4ed8))
             } else {
@@ -922,7 +1321,8 @@ impl NmclApp {
             }
         };
 
-        div()
+        let groups = self.instance_groups();
+        let mut sidebar = div()
             .w(px(196.))
             .flex()
             .flex_col()
@@ -940,20 +1340,15 @@ impl NmclApp {
                     .child("实例"),
             )
             .child(
-                item("全部实例", true).on_click(cx.listener(|this, _, _, cx| {
+                item(
+                    "全部实例",
+                    self.group_filter == GroupFilter::All,
+                    self.instances.len(),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.group_filter = GroupFilter::All;
+                    this.selected_id = this.filtered_instances().first().map(instance_key);
                     this.status = format!("共 {} 个实例", this.instances.len());
-                    cx.notify();
-                })),
-            )
-            .child(
-                item("最近游玩", false).on_click(cx.listener(|this, _, _, cx| {
-                    this.status = "最近游玩排序将在后续阶段接入".to_string();
-                    cx.notify();
-                })),
-            )
-            .child(
-                item("收藏夹", false).on_click(cx.listener(|this, _, _, cx| {
-                    this.status = "收藏功能将在后续阶段接入".to_string();
                     cx.notify();
                 })),
             )
@@ -964,35 +1359,53 @@ impl NmclApp {
                     .px(px(10.))
                     .pt(px(14.))
                     .child("分组"),
-            )
-            .child(
-                item("Vanilla", false).on_click(cx.listener(|this, _, _, cx| {
-                    this.status = "分组筛选将在后续阶段接入".to_string();
-                    cx.notify();
-                })),
-            )
-            .child(
-                item("Modpacks", false).on_click(cx.listener(|this, _, _, cx| {
-                    this.status = "分组筛选将在后续阶段接入".to_string();
-                    cx.notify();
-                })),
-            )
-            .child(div().flex_1())
-            .child(
+            );
+
+        if groups.is_empty() {
+            sidebar = sidebar.child(
                 div()
                     .px(px(10.))
-                    .py(px(8.))
-                    .rounded_md()
-                    .bg(rgb(SURFACE))
-                    .border_1()
-                    .border_color(rgb(LINE))
+                    .py(px(6.))
                     .text_xs()
                     .text_color(rgb(MUTED))
-                    .child(format!("离线模式 · {}", self.service.mirror().label())),
-            )
+                    .child("暂无分组"),
+            );
+        }
+
+        for (group, count) in groups {
+            let filter = if group == "未分组" {
+                GroupFilter::Ungrouped
+            } else {
+                GroupFilter::Named(group.clone())
+            };
+            let selected = self.group_filter == filter;
+            let label_for_status = group.clone();
+            sidebar = sidebar.child(item(&group, selected, count).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.group_filter = filter.clone();
+                    this.selected_id = this.filtered_instances().first().map(instance_key);
+                    this.status = format!("分组「{label_for_status}」：{count} 个实例");
+                    cx.notify();
+                },
+            )));
+        }
+
+        sidebar.child(div().flex_1()).child(
+            div()
+                .px(px(10.))
+                .py(px(8.))
+                .rounded_md()
+                .bg(rgb(SURFACE))
+                .border_1()
+                .border_color(rgb(LINE))
+                .text_xs()
+                .text_color(rgb(MUTED))
+                .child(format!("离线模式 · {}", self.service.mirror().label())),
+        )
     }
 
     fn instance_grid(&mut self, cx: &mut Context<Self>) -> Div {
+        let filtered = self.filtered_instances();
         if self.instances.is_empty() {
             return div()
                 .flex_1()
@@ -1009,9 +1422,21 @@ impl NmclApp {
                         .child("点击顶部「添加实例」从官方版本清单创建一个"),
                 );
         }
+        if filtered.is_empty() {
+            return div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(8.))
+                .text_color(rgb(MUTED))
+                .child(div().text_xl().text_color(rgb(INK)).child("该分组暂无实例"))
+                .child(div().text_sm().child("切换左侧「全部实例」查看全部"));
+        }
 
         let mut grid = div().flex().flex_wrap().gap(px(12.));
-        let instances = self.instances.clone();
+        let instances = filtered;
         for (index, instance) in instances.iter().enumerate() {
             let key = instance_key(instance);
             let selected = self.selected_id.as_deref() == Some(key.as_str());
@@ -1021,7 +1446,12 @@ impl NmclApp {
                 .minecraft_version()
                 .unwrap_or("未知版本")
                 .to_string();
-            let loader = instance.loader().display_name().to_string();
+            let loader = match instance.loader_version() {
+                Some(version) if instance.loader().is_modded() => {
+                    format!("{} {}", instance.loader().display_name(), version)
+                }
+                _ => instance.loader().display_name().to_string(),
+            };
             let group = instance.config().group.clone().unwrap_or_default();
             let busy = state.is_busy();
 
@@ -1161,7 +1591,8 @@ impl NmclApp {
                                     .child("实例"),
                             )
                             .child(div().text_sm().text_color(rgb(MUTED)).child(format!(
-                                "共 {} 个实例 · 离线账号模式",
+                                "{} 个实例 · 共 {} 个 · 离线账号模式",
+                                self.filtered_instances().len(),
                                 self.instances.len()
                             ))),
                     )
@@ -1405,7 +1836,7 @@ impl NmclApp {
         let entity = cx.entity().downgrade();
         let version_list = if count == 0 {
             div()
-                .h(px(220.))
+                .h(px(150.))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -1420,7 +1851,7 @@ impl NmclApp {
             let versions_for_rows = filtered.clone();
             let entity_for_rows = entity.clone();
             let selected_for_rows = selected_version.clone();
-            div().h(px(220.)).child(
+            div().h(px(150.)).child(
                 uniform_list("add-version-list", count, move |range, _window, _app| {
                     let versions = versions_for_rows.clone();
                     let entity = entity_for_rows.clone();
@@ -1463,8 +1894,132 @@ impl NmclApp {
                         })
                         .collect::<Vec<_>>()
                 })
-                .h(px(220.)),
+                .h(px(150.)),
             )
+        };
+
+        let loader_chip =
+            |label: &str, choice: LoaderChoice, enabled: bool, cx: &mut Context<Self>| {
+                let selected = self.add_loader == choice && enabled;
+                let mut chip = div()
+                    .id(SharedString::from(format!("loader-{label}")))
+                    .px(px(10.))
+                    .h(px(28.))
+                    .rounded_md()
+                    .border_1()
+                    .border_color(if selected { rgb(ACCENT) } else { rgb(LINE) })
+                    .bg(if selected {
+                        rgb(0xe8f7f3)
+                    } else {
+                        rgb(SURFACE)
+                    })
+                    .text_sm()
+                    .text_color(if !enabled {
+                        rgb(0xa0aec4)
+                    } else if selected {
+                        rgb(ACCENT_DARK)
+                    } else {
+                        rgb(0x3f4a5f)
+                    })
+                    .flex()
+                    .items_center()
+                    .child(label.to_string());
+                if enabled {
+                    chip = chip
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.choose_loader(choice, cx);
+                        }));
+                } else {
+                    chip = chip.child(
+                        div()
+                            .ml(px(6.))
+                            .text_xs()
+                            .text_color(rgb(0xa0aec4))
+                            .child("4B"),
+                    );
+                }
+                chip
+            };
+
+        let loader_entity = cx.entity().downgrade();
+        let loader_versions = Rc::new(self.filtered_loader_versions());
+        let loader_count = loader_versions.len();
+        let loader_selected = self.add_loader_selected.clone();
+        let loader_state = self.add_loader_state.clone();
+        let loader_stable_only = self.add_loader_stable_only;
+        let loader_list = if self.add_loader == LoaderChoice::Vanilla {
+            div().into_any_element()
+        } else if loader_count == 0 {
+            div()
+                .h(px(88.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_xs()
+                .text_color(rgb(MUTED))
+                .child(match &loader_state {
+                    VersionsState::Loading => "正在获取加载器版本…".to_string(),
+                    VersionsState::Failed(message) => format!("加载失败：{message}"),
+                    _ => "没有匹配的加载器版本".to_string(),
+                })
+                .into_any_element()
+        } else {
+            let rows = loader_versions.clone();
+            let entity = loader_entity.clone();
+            let selected = loader_selected.clone();
+            div()
+                .h(px(88.))
+                .child(
+                    uniform_list(
+                        "add-loader-version-list",
+                        loader_count,
+                        move |range, _window, _app| {
+                            let versions = rows.clone();
+                            let entity = entity.clone();
+                            let selected = selected.clone();
+                            range
+                                .map(|index| {
+                                    let version = versions[index].version.clone();
+                                    let is_selected = selected.as_deref() == Some(version.as_str());
+                                    let stable = versions[index].stable;
+                                    let entity = entity.clone();
+                                    let id = version.clone();
+                                    div()
+                                        .id(SharedString::from(format!("loader-version-{version}")))
+                                        .w_full()
+                                        .h(px(26.))
+                                        .px(px(10.))
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .rounded_md()
+                                        .text_sm()
+                                        .when(is_selected, |row| {
+                                            row.bg(rgb(0xe8f7f3)).text_color(rgb(ACCENT_DARK))
+                                        })
+                                        .hover(|style| style.bg(rgb(0xf2f6fc)))
+                                        .cursor_pointer()
+                                        .child(version.clone())
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(rgb(MUTED))
+                                                .child(if stable { "稳定" } else { "测试" }),
+                                        )
+                                        .on_click(move |_, _window, app| {
+                                            let _ = entity.update(app, |this, cx| {
+                                                this.add_loader_selected = Some(id.clone());
+                                                cx.notify();
+                                            });
+                                        })
+                                })
+                                .collect::<Vec<_>>()
+                        },
+                    )
+                    .h(px(88.)),
+                )
+                .into_any_element()
         };
 
         let group_chip = |label: &str, cx: &mut Context<Self>| {
@@ -1538,6 +2093,18 @@ impl NmclApp {
                             div()
                                 .flex()
                                 .items_center()
+                                .gap(px(6.))
+                                .child(div().text_xs().text_color(rgb(MUTED)).child("加载器："))
+                                .child(loader_chip("原版 (None)", LoaderChoice::Vanilla, true, cx))
+                                .child(loader_chip("Fabric", LoaderChoice::Fabric, true, cx))
+                                .child(loader_chip("Quilt", LoaderChoice::Quilt, true, cx))
+                                .child(loader_chip("Forge", LoaderChoice::Vanilla, false, cx))
+                                .child(loader_chip("NeoForge", LoaderChoice::Vanilla, false, cx)),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
                                 .justify_between()
                                 .gap(px(10.))
                                 .child(div().flex_1().child(search_field))
@@ -1597,6 +2164,66 @@ impl NmclApp {
                                 ),
                         )
                         .child(version_list)
+                        .when(self.add_loader != LoaderChoice::Vanilla, |modal| {
+                            modal
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(8.))
+                                                .child(
+                                                    div().text_xs().text_color(rgb(MUTED)).child(
+                                                        format!(
+                                                            "{} 加载器版本",
+                                                            self.add_loader.label()
+                                                        ),
+                                                    ),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(rgb(ACCENT_DARK))
+                                                        .child(
+                                                            self.add_loader_selected
+                                                                .clone()
+                                                                .unwrap_or_else(|| {
+                                                                    "未选择".to_string()
+                                                                }),
+                                                        ),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("loader-stable-only")
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(6.))
+                                                .text_xs()
+                                                .text_color(rgb(MUTED))
+                                                .cursor_pointer()
+                                                .child(if loader_stable_only {
+                                                    "仅稳定版 ☑"
+                                                } else {
+                                                    "仅稳定版 ☐"
+                                                })
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.add_loader_stable_only =
+                                                        !this.add_loader_stable_only;
+                                                    this.add_loader_selected = this
+                                                        .filtered_loader_versions()
+                                                        .first()
+                                                        .map(|version| version.version.clone());
+                                                    cx.notify();
+                                                })),
+                                        ),
+                                )
+                                .child(loader_list)
+                        })
                         .child(modal_actions(
                             cx,
                             "cancel-add-instance",
@@ -1670,62 +2297,125 @@ impl NmclApp {
                         .child(
                             div()
                                 .flex()
-                                .gap(px(10.))
-                                .child(div().flex_1().child(name_field))
-                                .child(div().w(px(200.)).child(group_field)),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .gap(px(10.))
-                                .child(div().flex_1().child(min_field))
-                                .child(div().flex_1().child(max_field)),
-                        )
-                        .child(jvm_field)
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(6.))
+                                .items_center()
+                                .gap(px(4.))
                                 .child(
                                     div()
+                                        .id("edit-tab-settings")
+                                        .px(px(12.))
+                                        .h(px(28.))
                                         .flex()
                                         .items_center()
-                                        .justify_between()
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(rgb(MUTED))
-                                                .child("Java 路径"),
-                                        )
-                                        .child(
-                                            div()
-                                                .id("rescan-java")
-                                                .text_xs()
-                                                .text_color(rgb(ACCENT_DARK))
-                                                .cursor_pointer()
-                                                .child(if loading {
-                                                    "扫描中…"
-                                                } else {
-                                                    "重新扫描"
-                                                })
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.java_loading = true;
-                                                    this.service.detect_java();
-                                                    cx.notify();
-                                                })),
-                                        ),
+                                        .rounded_md()
+                                        .text_sm()
+                                        .cursor_pointer()
+                                        .when(self.edit_tab == EditTab::Settings, |tab| {
+                                            tab.bg(rgb(0xe8f7f3)).text_color(rgb(ACCENT_DARK))
+                                        })
+                                        .child("设置")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.edit_tab = EditTab::Settings;
+                                            cx.notify();
+                                        })),
                                 )
                                 .child(
                                     div()
-                                        .h(px(120.))
-                                        .overflow_hidden()
+                                        .id("edit-tab-mods")
+                                        .px(px(12.))
+                                        .h(px(28.))
+                                        .flex()
+                                        .items_center()
+                                        .rounded_md()
+                                        .text_sm()
+                                        .cursor_pointer()
+                                        .when(self.edit_tab == EditTab::Mods, |tab| {
+                                            tab.bg(rgb(0xe8f7f3)).text_color(rgb(ACCENT_DARK))
+                                        })
+                                        .child(format!("模组 ({})", self.local_mods.len()))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.edit_tab = EditTab::Mods;
+                                            this.reload_local_mods();
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(div().flex_1())
+                                .child(div().text_xs().text_color(rgb(MUTED)).child(format!(
+                                            "{} · {}",
+                                            self.current_edit_instance()
+                                                .map(|instance| format!(
+                                                    "{} {}",
+                                                    instance.loader().display_name(),
+                                                    instance.loader_version().unwrap_or("")
+                                                ))
+                                                .unwrap_or_else(|| "未知实例".to_string()),
+                                            "Modrinth 无需 API Key"
+                                        ))),
+                        )
+                        .when(self.edit_tab == EditTab::Settings, |modal| {
+                            modal
+                                .child(
+                                    div()
+                                        .flex()
+                                        .gap(px(10.))
+                                        .child(div().flex_1().child(name_field))
+                                        .child(div().w(px(200.)).child(group_field)),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .gap(px(10.))
+                                        .child(div().flex_1().child(min_field))
+                                        .child(div().flex_1().child(max_field)),
+                                )
+                                .child(jvm_field)
+                                .child(
+                                    div()
                                         .flex()
                                         .flex_col()
-                                        .gap(px(3.))
-                                        .child(java_rows),
-                                ),
-                        )
+                                        .gap(px(6.))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .justify_between()
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(rgb(MUTED))
+                                                        .child("Java 路径"),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .id("rescan-java")
+                                                        .text_xs()
+                                                        .text_color(rgb(ACCENT_DARK))
+                                                        .cursor_pointer()
+                                                        .child(if loading {
+                                                            "扫描中…"
+                                                        } else {
+                                                            "重新扫描"
+                                                        })
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.java_loading = true;
+                                                            this.service.detect_java();
+                                                            cx.notify();
+                                                        })),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .h(px(120.))
+                                                .overflow_hidden()
+                                                .flex()
+                                                .flex_col()
+                                                .gap(px(3.))
+                                                .child(java_rows),
+                                        ),
+                                )
+                        })
+                        .when(self.edit_tab == EditTab::Mods, |modal| {
+                            modal.child(self.mods_panel(cx))
+                        })
                         .child(
                             div()
                                 .flex()
@@ -1772,17 +2462,415 @@ impl NmclApp {
             )
     }
 
+    fn mods_panel(&mut self, cx: &mut Context<Self>) -> Div {
+        let instance = self.current_edit_instance();
+        let is_modded = instance
+            .as_ref()
+            .map(|instance| instance.loader().is_modded())
+            .unwrap_or(false);
+        let loader_label = instance
+            .as_ref()
+            .map(|instance| instance.loader().display_name().to_string())
+            .unwrap_or_else(|| "未知".to_string());
+
+        let local_mods = Rc::new(self.local_mods.clone());
+        let local_count = local_mods.len();
+        let entity = cx.entity().downgrade();
+        let local_list = if local_count == 0 {
+            div()
+                .h(px(116.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_xs()
+                .text_color(rgb(MUTED))
+                .child("mods 目录为空；可从下方 Modrinth 搜索安装")
+                .into_any_element()
+        } else {
+            let rows = local_mods.clone();
+            let entity = entity.clone();
+            div()
+                .h(px(116.))
+                .child(
+                    uniform_list(
+                        "local-mod-list",
+                        local_count,
+                        move |range, _window, _app| {
+                            let rows = rows.clone();
+                            let entity = entity.clone();
+                            range
+                                .map(|index| {
+                                    let item = rows[index].clone();
+                                    let path = item.path.clone();
+                                    let toggle_path = path.clone();
+                                    let delete_path = path.clone();
+                                    let enabled = item.enabled;
+                                    let entity_toggle = entity.clone();
+                                    let entity_delete = entity.clone();
+                                    div()
+                                        .id(SharedString::from(format!(
+                                            "local-mod-{}",
+                                            item.file_name
+                                        )))
+                                        .w_full()
+                                        .h(px(52.))
+                                        .px(px(8.))
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(8.))
+                                        .border_b_1()
+                                        .border_color(rgb(0xeef2f8))
+                                        .child(
+                                            div().w(px(6.)).h(px(28.)).rounded_full().bg(
+                                                if enabled { rgb(ACCENT) } else { rgb(0xc9d5e8) },
+                                            ),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .flex()
+                                                .flex_col()
+                                                .gap(px(2.))
+                                                .overflow_hidden()
+                                                .child(
+                                                    div()
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap(px(6.))
+                                                        .child(
+                                                            div()
+                                                                .text_sm()
+                                                                .font_weight(
+                                                                    gpui::FontWeight::SEMIBOLD,
+                                                                )
+                                                                .child(item.name.clone()),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .text_xs()
+                                                                .text_color(rgb(MUTED))
+                                                                .child(item.version.clone()),
+                                                        ),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(rgb(MUTED))
+                                                        .overflow_hidden()
+                                                        .child(if item.description.is_empty() {
+                                                            item.file_name.clone()
+                                                        } else {
+                                                            item.description.clone()
+                                                        }),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .id(SharedString::from(format!(
+                                                    "toggle-mod-{}",
+                                                    item.file_name
+                                                )))
+                                                .px(px(8.))
+                                                .h(px(24.))
+                                                .flex()
+                                                .items_center()
+                                                .rounded_sm()
+                                                .bg(rgb(0xf0f4fa))
+                                                .text_xs()
+                                                .cursor_pointer()
+                                                .child(if enabled { "禁用" } else { "启用" })
+                                                .on_click(move |_, _window, app| {
+                                                    let _ =
+                                                        entity_toggle.update(app, |this, cx| {
+                                                            this.toggle_local_mod(
+                                                                &toggle_path,
+                                                                !enabled,
+                                                                cx,
+                                                            );
+                                                        });
+                                                }),
+                                        )
+                                        .child(
+                                            div()
+                                                .id(SharedString::from(format!(
+                                                    "delete-mod-{}",
+                                                    item.file_name
+                                                )))
+                                                .px(px(8.))
+                                                .h(px(24.))
+                                                .flex()
+                                                .items_center()
+                                                .rounded_sm()
+                                                .text_xs()
+                                                .text_color(rgb(DANGER))
+                                                .cursor_pointer()
+                                                .child("删除")
+                                                .on_click(move |_, _window, app| {
+                                                    let _ =
+                                                        entity_delete.update(app, |this, cx| {
+                                                            this.delete_local_mod(&delete_path, cx);
+                                                        });
+                                                }),
+                                        )
+                                })
+                                .collect::<Vec<_>>()
+                        },
+                    )
+                    .h(px(116.)),
+                )
+                .into_any_element()
+        };
+
+        let query = self.mod_search_query.clone();
+        let search_field = self.text_field(
+            "Modrinth 搜索",
+            TextField::ModQuery,
+            "例如 Sodium / Fabric API",
+            &query,
+            cx,
+        );
+        let search_loading = self.mod_search_loading;
+        let results = Rc::new(self.mod_search_results.clone());
+        let result_count = results.len();
+        let entity_results = cx.entity().downgrade();
+        let results_panel = if result_count == 0 {
+            div()
+                .h(px(150.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_xs()
+                .text_color(rgb(MUTED))
+                .child(if search_loading {
+                    "正在搜索 Modrinth…"
+                } else {
+                    "输入关键词后搜索；结果会按当前实例版本与加载器过滤"
+                })
+                .into_any_element()
+        } else {
+            let rows = results.clone();
+            let entity = entity_results.clone();
+            div()
+                .h(px(150.))
+                .child(
+                    uniform_list(
+                        "modrinth-result-list",
+                        result_count,
+                        move |range, _window, _app| {
+                            let rows = rows.clone();
+                            let entity = entity.clone();
+                            range
+                                .map(|index| {
+                                    let hit = rows[index].clone();
+                                    let project_id = hit.project_id.clone();
+                                    let entity = entity.clone();
+                                    div()
+                                        .id(SharedString::from(format!(
+                                            "modrinth-result-{}",
+                                            hit.project_id
+                                        )))
+                                        .w_full()
+                                        .h(px(50.))
+                                        .px(px(8.))
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(8.))
+                                        .border_b_1()
+                                        .border_color(rgb(0xeef2f8))
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .flex()
+                                                .flex_col()
+                                                .gap(px(1.))
+                                                .overflow_hidden()
+                                                .child(
+                                                    div()
+                                                        .text_sm()
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .child(hit.title.clone()),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(rgb(MUTED))
+                                                        .overflow_hidden()
+                                                        .child(if hit.description.is_empty() {
+                                                            format!("下载 {}", hit.downloads)
+                                                        } else {
+                                                            hit.description.clone()
+                                                        }),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(rgb(MUTED))
+                                                .child(format!("{} 下载", hit.downloads)),
+                                        )
+                                        .child(
+                                            div()
+                                                .id(SharedString::from(format!(
+                                                    "install-mod-{}",
+                                                    hit.project_id
+                                                )))
+                                                .px(px(10.))
+                                                .h(px(26.))
+                                                .flex()
+                                                .items_center()
+                                                .rounded_md()
+                                                .bg(rgb(ACCENT))
+                                                .text_color(rgb(0xffffff))
+                                                .text_xs()
+                                                .cursor_pointer()
+                                                .child("安装")
+                                                .on_click(move |_, _window, app| {
+                                                    let _ = entity.update(app, |this, cx| {
+                                                        this.install_mod(&project_id, cx);
+                                                    });
+                                                }),
+                                        )
+                                })
+                                .collect::<Vec<_>>()
+                        },
+                    )
+                    .h(px(150.)),
+                )
+                .into_any_element()
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(MUTED))
+                            .child(format!(
+                                "本地模组 · {} 个 · {}",
+                                local_count, loader_label
+                            )),
+                    )
+                    .child(
+                        div()
+                            .id("refresh-local-mods")
+                            .text_xs()
+                            .text_color(rgb(ACCENT_DARK))
+                            .cursor_pointer()
+                            .child("刷新列表")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.reload_local_mods();
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(local_list)
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(MUTED))
+                    .child("Modrinth 搜索（自动限定当前 MC 版本与 Fabric/Quilt 加载器）"),
+            )
+            .when(is_modded, |panel| {
+                panel
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(div().flex_1().child(search_field))
+                            .child(
+                                div()
+                                    .id("run-modrinth-search")
+                                    .px(px(14.))
+                                    .h(px(32.))
+                                    .flex()
+                                    .items_center()
+                                    .rounded_md()
+                                    .bg(rgb(ACCENT))
+                                    .text_color(rgb(0xffffff))
+                                    .text_sm()
+                                    .cursor_pointer()
+                                    .child(if search_loading { "搜索中…" } else { "搜索" })
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.run_mod_search(cx);
+                                    })),
+                            ),
+                    )
+                    .child(results_panel)
+            })
+            .when(!is_modded, |panel| {
+                panel.child(
+                    div()
+                        .px(px(10.))
+                        .py(px(8.))
+                        .rounded_md()
+                        .bg(rgb(0xfff7ed))
+                        .border_1()
+                        .border_color(rgb(0xfde8c8))
+                        .text_xs()
+                        .text_color(rgb(0x9a5b12))
+                        .child("原版实例不能安装 Modrinth 模组；请先在新建实例时选择 Fabric 或 Quilt。本地 mods 仍可扫描、启停与删除。"),
+                )
+            })
+            .child(
+                div()
+                    .min_h(px(18.))
+                    .text_xs()
+                    .text_color(rgb(MUTED))
+                    .child(
+                        self.mod_install_status
+                            .clone()
+                            .unwrap_or_else(|| "CurseForge 暂不接入（不发送 x-api-key 请求）".to_string()),
+                    ),
+            )
+    }
+
     fn logs_panel(&mut self, cx: &mut Context<Self>) -> Div {
         let logs = self.logs.clone();
-        let count = logs.borrow().len();
+        let logs_for_list = logs.clone();
+        let filter = self.log_filter.clone();
+        let indices: Rc<Vec<usize>> = Rc::new(
+            logs.borrow()
+                .iter()
+                .enumerate()
+                .filter(|(_, line)| match &filter {
+                    None => true,
+                    Some(id) => line.instance_id == *id,
+                })
+                .map(|(index, _)| index)
+                .collect(),
+        );
+        let count = indices.len();
+        let mut info = 0usize;
+        let mut warn = 0usize;
+        let mut error = 0usize;
+        {
+            let logs = logs.borrow();
+            for index in indices.iter() {
+                match logs[*index].level {
+                    LogLevel::Info => info += 1,
+                    LogLevel::Warn => warn += 1,
+                    LogLevel::Error => error += 1,
+                }
+            }
+        }
         let auto_scroll = self.auto_scroll;
+        let list_indices = indices.clone();
         let list = div().h(px(220.)).child(
             uniform_list("game-log-list", count, move |range, _window, _app| {
-                let logs = logs.clone();
+                let logs = logs_for_list.clone();
                 let logs = logs.borrow();
+                let indices = list_indices.clone();
                 range
                     .map(|index| {
-                        let line = &logs[index];
+                        let line = &logs[indices[index]];
                         let color = match line.level {
                             LogLevel::Info => rgb(0x475569),
                             LogLevel::Warn => rgb(0xb45309),
@@ -1816,7 +2904,22 @@ impl NmclApp {
             .track_scroll(&self.log_scroll),
         );
 
-        div()
+        let filter_options: Vec<(Option<String>, String, usize)> = {
+            let logs_ref = logs.borrow();
+            let mut options = vec![(None, "全部实例".to_string(), logs_ref.len())];
+            for instance in &self.instances {
+                let id = instance_key(instance);
+                let log_count = logs_ref
+                    .iter()
+                    .filter(|line| line.instance_id == id)
+                    .count();
+                options.push((Some(id), instance.name().to_string(), log_count));
+            }
+            options
+        };
+
+        let mut panel = div()
+            .relative()
             .h(px(246.))
             .flex()
             .flex_col()
@@ -1844,9 +2947,23 @@ impl NmclApp {
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .child("游戏日志"),
                             )
-                            .child(format!("INFO {}", self.log_info))
-                            .child(format!("WARN {}", self.log_warn))
-                            .child(format!("ERROR {}", self.log_error)),
+                            .child(
+                                div()
+                                    .id("toggle-log-filter")
+                                    .cursor_pointer()
+                                    .rounded_sm()
+                                    .px(px(6.))
+                                    .bg(rgb(0xe8eef9))
+                                    .text_color(rgb(0x1d4ed8))
+                                    .child(format!("实例：{}", self.log_filter_label()))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.show_log_filter = !this.show_log_filter;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(format!("INFO {info}"))
+                            .child(format!("WARN {warn}"))
+                            .child(format!("ERROR {error}")),
                     )
                     .child(
                         div()
@@ -1890,6 +3007,7 @@ impl NmclApp {
                                     .child("收起")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.show_logs = false;
+                                        this.show_log_filter = false;
                                         cx.notify();
                                     })),
                             ),
@@ -1903,12 +3021,67 @@ impl NmclApp {
                     .justify_center()
                     .text_sm()
                     .text_color(rgb(MUTED))
-                    .child("启动游戏后，stdout / stderr 会实时显示在这里")
+                    .child(if self.logs.borrow().is_empty() {
+                        "启动游戏后，stdout / stderr 会实时显示在这里"
+                    } else {
+                        "当前实例暂无日志"
+                    })
                     .into_any_element()
             } else {
                 list.into_any_element()
             })
-            .child(div().h(px(2.)))
+            .child(div().h(px(2.)));
+
+        if self.show_log_filter {
+            let mut popup = div()
+                .occlude()
+                .absolute()
+                .top(px(26.))
+                .left(px(84.))
+                .w(px(210.))
+                .max_h(px(180.))
+                .rounded_md()
+                .bg(rgb(SURFACE))
+                .border_1()
+                .border_color(rgb(LINE))
+                .p(px(4.))
+                .flex()
+                .flex_col()
+                .gap(px(2.));
+            for (id, label, log_count) in filter_options {
+                let selected = self.log_filter == id;
+                let id_for_click = id.clone();
+                popup = popup.child(
+                    div()
+                        .id(SharedString::from(format!(
+                            "log-filter-{}",
+                            id.as_deref().unwrap_or("all")
+                        )))
+                        .h(px(28.))
+                        .px(px(8.))
+                        .rounded_sm()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .cursor_pointer()
+                        .text_xs()
+                        .when(selected, |style| {
+                            style.bg(rgb(0xe8eef9)).text_color(rgb(0x1d4ed8))
+                        })
+                        .child(label)
+                        .child(log_count.to_string())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.log_filter = id_for_click.clone();
+                            this.show_log_filter = false;
+                            this.log_scroll.scroll_to_bottom();
+                            cx.notify();
+                        })),
+                );
+            }
+            panel = panel.child(popup);
+        }
+
+        panel
     }
 }
 

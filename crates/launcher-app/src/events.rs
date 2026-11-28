@@ -1,5 +1,6 @@
 //! 应用事件总线。
 
+use launcher_net::{LoaderVersion, ModrinthSearchHit};
 use tokio::sync::broadcast;
 
 use crate::launch::{InstanceState, JavaOption, LaunchStage, LogLevel, VersionOption};
@@ -47,6 +48,45 @@ pub enum AppEvent {
     VersionsFailed(String),
     /// Java 探测完成。
     JavaDetected(Vec<JavaOption>),
+    /// 指定加载器的版本列表加载完成。
+    LoaderVersionsLoaded {
+        loader: String,
+        game_version: String,
+        versions: Vec<LoaderVersion>,
+    },
+    /// 加载器版本列表加载失败。
+    LoaderVersionsFailed {
+        loader: String,
+        game_version: String,
+        message: String,
+    },
+    /// Modrinth 搜索结果。
+    ModSearchLoaded {
+        request_id: u64,
+        query: String,
+        hits: Vec<ModrinthSearchHit>,
+    },
+    /// Modrinth 搜索失败。
+    ModSearchFailed {
+        request_id: u64,
+        query: String,
+        message: String,
+    },
+    /// 模组安装进度文案。
+    ModInstallStatus {
+        instance_id: String,
+        message: String,
+    },
+    /// 一次 Modrinth 安装结束。
+    ModInstallFinished {
+        instance_id: String,
+        installed: usize,
+        skipped: usize,
+        failed: usize,
+        message: String,
+    },
+    /// 本地模组列表发生变化。
+    ModsChanged { instance_id: String },
     /// 实例目录发生变化（新建/编辑）。
     InstancesChanged,
     /// 状态栏提示。

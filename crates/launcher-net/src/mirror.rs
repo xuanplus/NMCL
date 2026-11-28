@@ -76,6 +76,28 @@ impl Mirror {
         url.to_string()
     }
 
+    /// 重写 Fabric Meta 地址；BMCLAPI 提供 /fabric-meta 前缀。
+    pub fn rewrite_fabric_meta(&self, url: &str) -> String {
+        if matches!(self, Self::Official) {
+            return url.to_string();
+        }
+        match url.strip_prefix("https://meta.fabricmc.net/v2") {
+            Some(rest) => format!("{}/fabric-meta/v2{rest}", Self::BMCLAPI_BASE),
+            None => url.to_string(),
+        }
+    }
+
+    /// 重写 Quilt Meta 地址；BMCLAPI 目前可能不提供该前缀，调用方必须保留官方回退。
+    pub fn rewrite_quilt_meta(&self, url: &str) -> String {
+        if matches!(self, Self::Official) {
+            return url.to_string();
+        }
+        match url.strip_prefix("https://meta.quiltmc.org/v3") {
+            Some(rest) => format!("{}/quilt-meta/v3{rest}", Self::BMCLAPI_BASE),
+            None => url.to_string(),
+        }
+    }
+
     /// 重写版本 JSON 地址（只用于 MetadataClient，资源索引不经过它）。
     pub fn rewrite_version_json(&self, url: &str) -> String {
         if matches!(self, Self::Official) {
@@ -129,6 +151,24 @@ mod tests {
                 "https://resources.download.minecraft.net/b6/{hash}"
             )),
             format!("https://bmclapi2.bangbang93.com/assets/b6/{hash}")
+        );
+    }
+
+    #[test]
+    fn rewrites_loader_meta_for_mirror() {
+        let mirror = Mirror::Bmclapi;
+        assert_eq!(
+            mirror.rewrite_fabric_meta("https://meta.fabricmc.net/v2/versions/loader/1.21.4"),
+            "https://bmclapi2.bangbang93.com/fabric-meta/v2/versions/loader/1.21.4"
+        );
+        assert_eq!(
+            mirror.rewrite_quilt_meta("https://meta.quiltmc.org/v3/versions/loader/1.21.4"),
+            "https://bmclapi2.bangbang93.com/quilt-meta/v3/versions/loader/1.21.4"
+        );
+        assert_eq!(
+            Mirror::Official
+                .rewrite_fabric_meta("https://meta.fabricmc.net/v2/versions/loader/1.21.4"),
+            "https://meta.fabricmc.net/v2/versions/loader/1.21.4"
         );
     }
 

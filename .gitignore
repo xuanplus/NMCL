@@ -2,6 +2,7 @@
 /data/
 *.tmp
 /.p2-data/
+accounts.json
 .idea/
 .vscode/
 

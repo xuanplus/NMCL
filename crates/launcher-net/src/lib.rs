@@ -6,8 +6,10 @@
 
 pub mod downloader;
 pub mod error;
+pub mod loader_meta;
 pub mod metadata;
 pub mod mirror;
+pub mod modrinth;
 pub mod transport;
 
 #[cfg(test)]
@@ -18,6 +20,12 @@ pub use downloader::{
     ProgressState,
 };
 pub use error::{NetError, Result};
+pub use loader_meta::{
+    is_stable_version, LoaderFlavor, LoaderMetaClient, LoaderProfile, LoaderVersion,
+};
 pub use metadata::{MetadataClient, MOJANG_MANIFEST_URL};
 pub use mirror::Mirror;
+pub use modrinth::{
+    ModrinthClient, ModrinthDependency, ModrinthFile, ModrinthSearchHit, ModrinthVersion,
+};
 pub use transport::{collect_bytes, ByteStream, HttpResponse, HttpTransport, ReqwestTransport};
