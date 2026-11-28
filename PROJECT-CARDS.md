@@ -1,11 +1,11 @@
-<!-- deep-ptc:project-cards v1 next=R1,F28,Q1,T16 -->
+<!-- deep-ptc:project-cards v1 next=R1,F29,Q1,T16 -->
 # Project cards
 
 > Maintained by Deep PTC in DeepSeek Harness: edit in a Deep PTC conversation, view 特点卡片 / Project cards.
 > User-approved settings guide this project. Features and requirements are records that can be checked and corrected.
 
 ## Phase 6A Win11 单页导航、三主题与光影/资源包管理
-<!-- card id=features kind=features rev=12 updated=2026-11-28T17:16:49.614Z -->
+<!-- card id=features kind=features rev=13 updated=2026-11-28T17:29:25.162Z -->
 
 - **F1** F1 虚拟 Cargo Workspace 根：members=crates/*、统一 [workspace.dependencies]（gpui 锁定 Zed v1.30.2 提交 610ea4b8）、release 优化配置；fmt / clippy(-D warnings) / check / test 均通过。
 - **F2** F2 launcher-core 规则引擎：allow/disallow 顺序覆盖语义，匹配 windows/osx/linux、x86/x86_64/arm/aarch64、os.version 正则与 features 开关；未知动作按 disallow 处理；Windows 系统版本经 ntdll RtlGetVersion 探测。
@@ -34,6 +34,7 @@
 - **F25** F25 Phase 6B.1 视觉打磨：非实例 Tab 共用 760/900 最大宽度并水平居中；实例图标改为草方块/箱子/钻石/Fabric/Forge/NeoForge 矢量图形，默认图标按加载器区分；下载整合包抓取来源图标并转 PNG 缓存；实例卡片 hover 150ms 淡入淡出；整合包版本行复用选中态并在底部固定导入条；设置卡片条目分隔、数值控件固定列宽。
 - **F26** F26 Phase 6B.2 实例列表：游戏实例改为 900px 居中单列列表（图标、名称、版本、加载器/分组/状态、启动/编辑）；整合包版本行精简为单行版本号；右键菜单在启动/编辑、文件夹、导出/复制、删除、自定义图标之间加分隔线；移除实例页副标题，状态栏左侧固定显示已安装实例数。
 - **F27** F27 Phase 6B.3 移除实例分组 UI：实例列表不再显示分组，创建与编辑实例不再提供分组输入，侧栏无分组筛选；instance.cfg 的 group 字段保留以兼容旧数据，编辑保存不会清除已有值。
+- **F28** F28 Phase 6B.4 内容添加菜单与描述渐隐：模组/资源包/光影 Tab 工具条统一提供添加按钮及「下载新的 / 从本地导入」下拉；下载走现有 Modrinth 弹窗（模组搜索迁入弹窗），本地导入多选 zip/文件夹（模组为 jar）并落到对应目录、跳过重名与不支持格式；模组描述固定单行，超出尾部 44px 渐隐到表面色。
 
 
 ## Phase 5 交付
