@@ -10,6 +10,7 @@ launcher-auth = { workspace = true }
 launcher-core = { workspace = true }
 launcher-java = { workspace = true }
 launcher-net = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }

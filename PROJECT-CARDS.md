@@ -1,4 +1,4 @@
-<!-- deep-ptc:project-cards v1 next=R1,F18,Q1,T7 -->
+<!-- deep-ptc:project-cards v1 next=R1,F18,Q1,T8 -->
 # Project cards
 
 > Maintained by Deep PTC in DeepSeek Harness: edit in a Deep PTC conversation, view 特点卡片 / Project cards.
@@ -27,7 +27,7 @@
 
 
 ## Completed tasks / 已完成任务
-<!-- card id=tasks kind=tasks rev=6 updated=2026-11-28T15:20:15.218Z -->
+<!-- card id=tasks kind=tasks rev=7 updated=2026-11-28T15:20:35.810Z -->
 
 - **T1** [done] 在已有的 Cargo Workspace 中从零实现 Phase 1：搭建目录结构与根 Cargo.toml（membe — Phase 1 交付：虚拟 Workspace + launcher-core 六大模块（3000+ 行，42 测试全绿，clippy -D warnings / fmt / check 通过）。 (11/28)
 - **T2** [done] P2 启动链路·核心层：launcher-core 新增 version.rs（inheritsFrom 合并）、ass — P2 启动链路完成：版本合并/启动计划/并发下载/Java 探测/BMCLAPI 镜像，真实拉起 1.21.4 进主菜单；101 测试全绿。 (11/28)
@@ -35,3 +35,4 @@
 - **T4** [done] Phase 3B：把主窗口占位按钮接通底层执行链路，形成启动/终止、新建实例、文件夹/编辑、实时日志的完整可玩闭环。 — Phase 3B 完成：启动/终止状态机与真实 1.21.4 拉起、增量下载与日志流、新建/编辑实例、打开文件夹、uniform_list 日志面板；133 测试、clippy/fmt 全绿。 (11/28)
 - **T5** [done] Phase 4A：实现 Fabric/Quilt 元数据客户端、加载器分层启动、实例加载器选择、分组与日志过滤、Loca — Phase 4A 完成：Fabric/Quilt 元数据与分层启动、加载器选择、分组/日志过滤、本地 Mods 与 Modrinth 依赖安装；Fabric+Sodium 真机进入主菜单，149 测试与门禁全绿，commit 933af2c 已推送。 (11/28)
 - **T6** [done] Phase 4B：Forge/NeoForge 安装器与 Processor 管线、mods.toml 解析、Modrinth 冲突仲裁与 SHA1 更新、UI 四加载器解锁；真机 NeoForge 1.21.4+JEI 进主菜单；158 测试与 fmt/clippy 全绿，代码 commit 4f449ea 已推送。
+- **T7** [done] Phase 4B：实现 Forge/NeoForge 安装器与 Processor 执行引擎，补齐四类加载器，增强模组冲 — Phase 4B 完成：Forge/NeoForge 安装器与 6 个 Processor 真机跑通，JEI 安装/更新与主菜单验证，158 测试及 fmt/clippy 全绿，commit e2c3e52 已推送。 (11/28)

@@ -22,8 +22,10 @@ pub mod launch;
 pub mod manifest;
 pub mod modloader;
 pub mod mods;
+pub mod mrpack;
 pub mod paths;
 pub mod rules;
+pub mod settings;
 pub mod version;
 
 pub use error::{CoreError, Result};
@@ -51,6 +53,11 @@ pub use mods::{
     file_sha1, read_mod_metadata, remove_mod, scan_local_mods, set_mod_enabled, LocalMod,
     ModMetadata, ModPlatform,
 };
+pub use mrpack::{
+    dependencies_for, extract_overrides, parse_index, read_index, verify_file_hashes, MrpackEnv,
+    MrpackFile, MrpackIndex, MrpackLoader, MRPACK_INDEX,
+};
 pub use paths::CorePaths;
 pub use rules::{is_allowed, Arch, OsEnvironment, OsName, Rule, RuleAction, RuleSet};
+pub use settings::{AfterLaunch, DownloadSource, GlobalSettings, ThemeMode};
 pub use version::{VersionResolver, VersionSource};

@@ -15,4 +15,5 @@ pub use launch::{
     classify_log_line, instance_key, terminate_process, InstanceState, JavaOption, LaunchStage,
     LogLevel, VersionOption,
 };
+pub use launcher_core::GlobalSettings;
 pub use service::AppService;

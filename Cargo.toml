@@ -33,6 +33,7 @@ gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "610ea4b8
 
 # ---- 错误处理 ----
 thiserror = "2"
+anyhow = "1"
 md-5 = "0.10"
 
 # ---- 序列化 ----
@@ -49,6 +50,7 @@ futures = "0.3"
 # ---- 压缩 / 哈希 ----
 zip = { version = "9", default-features = false, features = ["deflate"] }
 sha1 = "0.11"
+sha2 = "0.11"
 
 # ---- 路径 / 日志 / 文本 ----
 directories = "6"

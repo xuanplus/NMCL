@@ -24,6 +24,19 @@ pub struct ModrinthSearchHit {
     pub categories: Vec<String>,
 }
 
+/// 搜索结果中的整合包项目。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModpackHit {
+    pub project_id: String,
+    pub slug: String,
+    pub title: String,
+    pub description: String,
+    pub author: String,
+    pub downloads: u64,
+    pub icon_url: Option<String>,
+    pub versions: Vec<String>,
+}
+
 /// 版本依赖。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModrinthDependency {
@@ -159,6 +172,42 @@ impl<'a> ModrinthClient<'a> {
             .collect())
     }
 
+    /// 搜索 Modrinth 整合包（project_type:modpack），不按当前实例加载器过滤。
+    pub async fn search_modpacks(&self, query: &str, limit: usize) -> Result<Vec<ModpackHit>> {
+        let facets = to_json(&[["project_type:modpack"]])?;
+        let url = format!(
+            "{API_BASE}/search?query={}&limit={}&facets={}",
+            encode_component(query.trim()),
+            limit.clamp(1, 50),
+            encode_component(&facets)
+        );
+        let bytes = collect_bytes(self.transport, &url).await?;
+        let response: SearchResponse = serde_json::from_slice(&bytes)
+            .map_err(|error| NetError::json("Modrinth 整合包搜索", error))?;
+        Ok(response
+            .hits
+            .into_iter()
+            .filter(|hit| !hit.project_id.trim().is_empty())
+            .map(|hit| ModpackHit {
+                project_id: hit.project_id,
+                slug: hit.slug,
+                title: hit.title,
+                description: hit.description,
+                author: hit.author,
+                downloads: hit.downloads,
+                icon_url: hit.icon_url.filter(|url| !url.trim().is_empty()),
+                versions: hit.versions,
+            })
+            .collect())
+    }
+
+    /// 拉取整合包项目的全部版本（不按游戏版本/加载器过滤）。
+    pub async fn modpack_versions(&self, project_id: &str) -> Result<Vec<ModrinthVersion>> {
+        let url = format!("{API_BASE}/project/{project_id}/version");
+        let bytes = collect_bytes(self.transport, &url).await?;
+        parse_versions(&bytes)
+    }
+
     /// 拉取项目在指定版本/加载器下可用的版本列表。
     pub async fn project_versions(&self, project_id: &str) -> Result<Vec<ModrinthVersion>> {
         let game_versions = to_json(std::slice::from_ref(&self.game_version))?;
@@ -277,6 +326,12 @@ struct RawHit {
     downloads: u64,
     #[serde(default)]
     categories: Vec<String>,
+    #[serde(default)]
+    author: String,
+    #[serde(default)]
+    icon_url: Option<String>,
+    #[serde(default)]
+    versions: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -473,6 +528,29 @@ mod tests {
             VersionPriority::Pinned,
             VersionPriority::Pinned
         ));
+    }
+
+    #[tokio::test]
+    async fn searches_modpacks_with_facets_and_metadata() {
+        let transport = MockTransport::new();
+        transport.push_json(&serde_json::json!({
+            "hits": [{
+                "project_id": "modpack1",
+                "slug": "fabulously-optimized",
+                "title": "Fabulously Optimized",
+                "description": "Performance pack",
+                "author": "Robotkoer",
+                "downloads": 123456,
+                "icon_url": "https://cdn.modrinth.com/icon.png",
+                "versions": ["1.21.4", "1.21.1"]
+            }]
+        }));
+        let client = ModrinthClient::new(&transport, "1.21.4", Some(LoaderFlavor::Fabric));
+        let packs = client.search_modpacks("optimized", 5).await.expect("搜索");
+        assert_eq!(packs.len(), 1);
+        assert_eq!(packs[0].author, "Robotkoer");
+        assert_eq!(packs[0].versions, vec!["1.21.4", "1.21.1"]);
+        assert!(transport.urls()[0].contains("project_type%3Amodpack"));
     }
 
     #[test]

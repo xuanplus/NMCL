@@ -1,6 +1,7 @@
 //! 应用事件总线。
 
-use launcher_net::{LoaderVersion, ModrinthSearchHit};
+use launcher_core::GlobalSettings;
+use launcher_net::{LoaderVersion, ModpackHit, ModrinthSearchHit, ModrinthVersion};
 use std::path::PathBuf;
 use tokio::sync::broadcast;
 
@@ -110,6 +111,32 @@ pub enum AppEvent {
         instance_id: String,
         message: String,
     },
+    /// Modrinth 整合包搜索完成。
+    ModpackSearchLoaded {
+        request_id: u64,
+        query: String,
+        packs: Vec<ModpackHit>,
+    },
+    /// 整合包版本列表加载完成。
+    ModpackVersionsLoaded {
+        request_id: u64,
+        project_id: String,
+        versions: Vec<ModrinthVersion>,
+    },
+    /// 整合包导入/导出进度。
+    ModpackStatus {
+        message: String,
+        completed: usize,
+        total: usize,
+    },
+    /// 整合包导入完成。
+    ModpackInstalled { instance_id: String, name: String },
+    /// 整合包导出完成。
+    ModpackExportFinished { path: PathBuf },
+    /// 整合包操作失败。
+    ModpackFailed { message: String },
+    /// 全局设置已保存。
+    SettingsChanged { settings: GlobalSettings },
     /// Forge/NeoForge 安装器和 Processor 执行进度。
     LoaderInstallProgress {
         instance_id: String,

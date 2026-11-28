@@ -13,9 +13,10 @@ use launcher_core::launch::{
     asset_object_downloads, AuthInfo, LaunchOptions, LaunchPlan, MemorySettings, RemoteFile,
     DEFAULT_ASSET_BASE_URL,
 };
+use launcher_core::mrpack::{dependencies_for, extract_overrides, read_index, verify_file_hashes};
 use launcher_core::{
-    remove_mod, scan_local_mods, set_mod_enabled, CorePaths, Instance, InstanceStore, LocalMod,
-    ModLoaderKind, VersionInfo, VersionManifestV2, VersionResolver,
+    remove_mod, scan_local_mods, set_mod_enabled, CorePaths, GlobalSettings, Instance,
+    InstanceStore, LocalMod, ModLoaderKind, VersionInfo, VersionManifestV2, VersionResolver,
 };
 use launcher_java::{find_for, java_executable_for_home, probe, JavaInstallation};
 use launcher_net::{
@@ -38,12 +39,13 @@ use crate::launch::{
 pub struct AppService {
     paths: CorePaths,
     accounts: Arc<Mutex<AccountStore>>,
-    mirror: Mirror,
+    mirror: Arc<Mutex<Mirror>>,
     events: EventBus,
     transport: Arc<dyn HttpTransport>,
-    download_options: DownloadOptions,
+    download_options: Arc<Mutex<DownloadOptions>>,
     registry: Arc<LaunchRegistry>,
     request_counter: Arc<AtomicU64>,
+    settings: Arc<Mutex<GlobalSettings>>,
 }
 
 impl AppService {
@@ -51,26 +53,93 @@ impl AppService {
     pub fn new(paths: CorePaths, mirror: Mirror) -> Result<Self> {
         paths.ensure()?;
         let accounts = AccountStore::load(paths.root().join("accounts.json"))?;
+        let settings = GlobalSettings::load(paths.root()).unwrap_or_default();
+        let mirror = if std::env::var_os("NMCL_MIRROR").is_some() {
+            mirror
+        } else {
+            match settings.download_source {
+                launcher_core::DownloadSource::Bmclapi => Mirror::Bmclapi,
+                launcher_core::DownloadSource::Official => Mirror::Official,
+            }
+        };
+        let download_options = download_options_for(&settings);
         runtime()?;
 
         Ok(Self {
             paths,
             accounts: Arc::new(Mutex::new(accounts)),
-            mirror,
+            mirror: Arc::new(Mutex::new(mirror)),
             events: EventBus::default(),
             transport: Arc::new(ReqwestTransport::new()),
-            download_options: DownloadOptions::default(),
+            download_options: Arc::new(Mutex::new(download_options)),
             registry: Arc::new(LaunchRegistry::default()),
             request_counter: Arc::new(AtomicU64::new(0)),
+            settings: Arc::new(Mutex::new(settings)),
         })
+    }
+
+    pub fn download_options(&self) -> DownloadOptions {
+        self.download_options
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    pub fn settings(&self) -> GlobalSettings {
+        self.settings
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    pub fn save_settings(&self, settings: GlobalSettings) -> Result<()> {
+        let mut settings = settings;
+        settings.normalize();
+        settings.save(self.paths.root())?;
+        {
+            let mut current = self
+                .settings
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            *current = settings.clone();
+        }
+        if std::env::var_os("NMCL_MIRROR").is_none() {
+            let mirror = match settings.download_source {
+                launcher_core::DownloadSource::Bmclapi => Mirror::Bmclapi,
+                launcher_core::DownloadSource::Official => Mirror::Official,
+            };
+            *self
+                .mirror
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = mirror;
+        }
+        *self
+            .download_options
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = download_options_for(&settings);
+        self.events.emit(AppEvent::SettingsChanged { settings });
+        Ok(())
+    }
+
+    fn apply_instance_defaults(&self, instance: &mut Instance) {
+        let settings = self.settings();
+        let config = instance.config_mut();
+        config.min_mem_alloc_mb = settings.min_mem_mb;
+        config.max_mem_alloc_mb = settings.max_mem_mb;
+        config.jvm_args = settings.jvm_args.clone();
+        config.java_path = settings.java_path.clone();
+        config.override_memory = true;
     }
 
     pub fn paths(&self) -> &CorePaths {
         &self.paths
     }
 
-    pub fn mirror(&self) -> &Mirror {
-        &self.mirror
+    pub fn mirror(&self) -> Mirror {
+        self.mirror
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<AppEvent> {
@@ -149,8 +218,9 @@ impl AppService {
             InstanceStore::new(self.paths.instances_dir()).create(name, minecraft_version)?;
         if let Some(group) = group.map(str::trim).filter(|group| !group.is_empty()) {
             instance.config_mut().group = Some(group.to_string());
-            instance.save()?;
         }
+        self.apply_instance_defaults(&mut instance);
+        instance.save()?;
         self.events.emit(AppEvent::InstancesChanged);
         Ok(instance)
     }
@@ -173,8 +243,9 @@ impl AppService {
         )?;
         if let Some(group) = group.map(str::trim).filter(|group| !group.is_empty()) {
             instance.config_mut().group = Some(group.to_string());
-            instance.save()?;
         }
+        self.apply_instance_defaults(&mut instance);
+        instance.save()?;
         self.events.emit(AppEvent::InstancesChanged);
         Ok(instance)
     }
@@ -196,7 +267,7 @@ impl AppService {
         let game = game_version.to_string();
         let loader_name = flavor.as_str().to_string();
         runtime.spawn(async move {
-            let client = LoaderMetaClient::new(service.transport.as_ref(), service.mirror.clone());
+            let client = LoaderMetaClient::new(service.transport.as_ref(), service.mirror());
             match client.versions(flavor, &game).await {
                 Ok(versions) => service.events.emit(AppEvent::LoaderVersionsLoaded {
                     loader: loader_name,
@@ -558,7 +629,7 @@ impl AppService {
                 DownloadTask::from_remote_file_with_mirror(
                     task_label(file, index),
                     file,
-                    &self.mirror,
+                    &self.mirror(),
                 )
             })
             .collect();
@@ -593,8 +664,11 @@ impl AppService {
                     sha1: index.sha1.clone(),
                     size: index.size,
                 };
-                let task =
-                    DownloadTask::from_remote_file_with_mirror("asset-index", &file, &self.mirror);
+                let task = DownloadTask::from_remote_file_with_mirror(
+                    "asset-index",
+                    &file,
+                    &self.mirror(),
+                );
                 self.download_stage(key, LaunchStage::Assets, vec![task])
                     .await?;
             }
@@ -614,7 +688,7 @@ impl AppService {
                     DownloadTask::from_remote_file_with_mirror(
                         task_label(file, index),
                         file,
-                        &self.mirror,
+                        &self.mirror(),
                     )
                 })
                 .collect();
@@ -763,7 +837,7 @@ impl AppService {
             });
         });
 
-        let downloader = Downloader::new(self.transport.clone(), self.download_options.clone());
+        let downloader = Downloader::new(self.transport.clone(), self.download_options());
         let report = downloader.run(tasks, Some(sender)).await;
         let _ = relay.await;
 
@@ -863,7 +937,7 @@ impl AppService {
         let job = crate::installer::InstallerJob {
             paths: self.paths.clone(),
             transport: self.transport.clone(),
-            download_options: self.download_options.clone(),
+            download_options: self.download_options(),
             events: self.events.clone(),
             instance_id: key.to_string(),
             loader,
@@ -871,7 +945,7 @@ impl AppService {
             loader_version,
             java,
             base_version,
-            mirror: self.mirror.clone(),
+            mirror: self.mirror(),
         };
         let installed = crate::installer::install_loader(&job).await?;
         self.emit_log(key, LogLevel::Info, format!("加载器安装完成：{installed}"));
@@ -956,7 +1030,7 @@ impl AppService {
             }
         }
 
-        let client = LoaderMetaClient::new(self.transport.as_ref(), self.mirror.clone());
+        let client = LoaderMetaClient::new(self.transport.as_ref(), self.mirror());
         let profile = client.profile(flavor, game_version, loader_version).await?;
         let bytes = serde_json::to_vec_pretty(&profile.version)?;
         save_atomic(&cache, &bytes)?;
@@ -1111,7 +1185,7 @@ impl AppService {
             "正在更新 {} → {}…",
             update.name, version.version_number
         ));
-        let report = Downloader::new(self.transport.clone(), self.download_options.clone())
+        let report = Downloader::new(self.transport.clone(), self.download_options())
             .run(vec![task], None)
             .await;
         if !report.is_success() {
@@ -1132,6 +1206,380 @@ impl AppService {
             update.name, version.version_number
         ));
         Ok(())
+    }
+
+    /// 搜索 Modrinth 整合包。
+    pub fn search_modpacks(&self, query: String) {
+        let Ok(runtime) = runtime() else {
+            self.status("异步运行时不可用，无法搜索整合包");
+            return;
+        };
+        let request_id = self.next_request_id();
+        let service = self.clone();
+        let query_for_task = query.clone();
+        runtime.spawn(async move {
+            let client = ModrinthClient::new(service.transport.as_ref(), "1.21.4", None);
+            match client.search_modpacks(&query_for_task, 20).await {
+                Ok(packs) => service.events.emit(AppEvent::ModpackSearchLoaded {
+                    request_id,
+                    query: query_for_task,
+                    packs,
+                }),
+                Err(error) => service.events.emit(AppEvent::ModpackFailed {
+                    message: format!("整合包搜索失败：{error}"),
+                }),
+            }
+        });
+    }
+
+    /// 加载某个整合包的全部版本。
+    pub fn load_modpack_versions(&self, project_id: String) {
+        let Ok(runtime) = runtime() else {
+            return;
+        };
+        let request_id = self.next_request_id();
+        let service = self.clone();
+        runtime.spawn(async move {
+            let client = ModrinthClient::new(service.transport.as_ref(), "1.21.4", None);
+            match client.modpack_versions(&project_id).await {
+                Ok(versions) => service.events.emit(AppEvent::ModpackVersionsLoaded {
+                    request_id,
+                    project_id,
+                    versions,
+                }),
+                Err(error) => service.events.emit(AppEvent::ModpackFailed {
+                    message: format!("读取整合包版本失败：{error}"),
+                }),
+            }
+        });
+    }
+
+    /// 下载指定 Modrinth 整合包版本并创建实例。
+    pub fn install_modpack_version(&self, version_id: String, group: Option<String>) {
+        let Ok(runtime) = runtime() else {
+            return;
+        };
+        let service = self.clone();
+        runtime.spawn(async move {
+            match service
+                .download_and_install_modpack(&version_id, group)
+                .await
+            {
+                Ok((instance, _)) => {
+                    service.events.emit(AppEvent::ModpackInstalled {
+                        instance_id: instance_key(&instance),
+                        name: instance.name().to_string(),
+                    });
+                }
+                Err(error) => service.events.emit(AppEvent::ModpackFailed {
+                    message: error.to_string(),
+                }),
+            }
+        });
+    }
+
+    /// 从本地 mrpack 文件导入实例。
+    pub fn import_modpack_file(&self, path: PathBuf, group: Option<String>) {
+        let Ok(runtime) = runtime() else {
+            return;
+        };
+        let service = self.clone();
+        runtime.spawn(async move {
+            match service.apply_mrpack(&path, group).await {
+                Ok(instance) => {
+                    service.events.emit(AppEvent::ModpackInstalled {
+                        instance_id: instance_key(&instance),
+                        name: instance.name().to_string(),
+                    });
+                }
+                Err(error) => service.events.emit(AppEvent::ModpackFailed {
+                    message: error.to_string(),
+                }),
+            }
+        });
+    }
+
+    async fn download_and_install_modpack(
+        &self,
+        version_id: &str,
+        group: Option<String>,
+    ) -> Result<(Instance, String)> {
+        let client = ModrinthClient::new(self.transport.as_ref(), "1.21.4", None);
+        let version = client.version_by_id(version_id).await?;
+        let cache_dir = self.paths.root().join("cache").join("modpacks");
+        tokio::fs::create_dir_all(&cache_dir)
+            .await
+            .map_err(|error| AppError::Mods(format!("创建整合包缓存失败：{error}")))?;
+        let destination = cache_dir.join(&version.file.filename);
+        let mut task = DownloadTask::new(
+            version.file.filename.clone(),
+            version.file.url.clone(),
+            destination.clone(),
+        );
+        if let Some(sha1) = version.file.sha1.clone() {
+            task = task.with_sha1(sha1);
+        }
+        if version.file.size > 0 {
+            task = task.with_size(version.file.size);
+        }
+        self.events.emit(AppEvent::ModpackStatus {
+            message: "下载整合包索引…".to_string(),
+            completed: 0,
+            total: 1,
+        });
+        let report = Downloader::new(self.transport.clone(), self.download_options())
+            .run(vec![task], None)
+            .await;
+        if !report.is_success() {
+            let detail = report
+                .failed
+                .first()
+                .map(|failure| failure.message.clone())
+                .unwrap_or_else(|| "未知错误".to_string());
+            return Err(AppError::Mods(format!("整合包下载失败：{detail}")));
+        }
+        let instance = self.apply_mrpack(&destination, group).await?;
+        Ok((instance, version.version_number))
+    }
+
+    async fn apply_mrpack(&self, archive: &Path, group: Option<String>) -> Result<Instance> {
+        let index = read_index(archive)?;
+        let minecraft_version = index
+            .minecraft_version()
+            .ok_or_else(|| AppError::Mods("整合包缺少 Minecraft 版本".to_string()))?
+            .to_string();
+        let display_name = index.display_name();
+        let name = self.unique_instance_name(&display_name);
+        let instance = if let Some(loader) = index.loader() {
+            self.create_modded_instance(
+                &name,
+                &minecraft_version,
+                group.as_deref(),
+                loader.kind,
+                &loader.version,
+            )?
+        } else {
+            self.create_instance(&name, &minecraft_version, group.as_deref())?
+        };
+        let game_dir = instance.minecraft_dir();
+        tokio::fs::create_dir_all(&game_dir)
+            .await
+            .map_err(|error| AppError::Mods(format!("创建游戏目录失败：{error}")))?;
+        let files = index.client_files();
+        let total = files.len();
+        self.events.emit(AppEvent::ModpackStatus {
+            message: format!("整合包：准备下载 {total} 个客户端文件"),
+            completed: 0,
+            total,
+        });
+        let mut tasks = Vec::new();
+        for file in &files {
+            let relative = launcher_core::mrpack::validate_relative_path(&file.path)?;
+            let destination = game_dir.join(relative);
+            if let Some(parent) = destination.parent() {
+                tokio::fs::create_dir_all(parent)
+                    .await
+                    .map_err(|error| AppError::Mods(format!("创建目录失败：{error}")))?;
+            }
+            let Some(url) = file.download_url() else {
+                continue;
+            };
+            let mut task = DownloadTask::new(file.path.clone(), url.to_string(), destination);
+            if let Some(sha1) = file.sha1() {
+                task = task.with_sha1(sha1.to_string());
+            }
+            if file.file_size > 0 {
+                task = task.with_size(file.file_size);
+            }
+            tasks.push(task);
+        }
+        let (sender, mut receiver) = mpsc::channel::<ProgressEvent>(8192);
+        let events = self.events.clone();
+        let relay = tokio::spawn(async move {
+            let mut completed = 0usize;
+            let mut last = Instant::now() - Duration::from_secs(1);
+            while let Some(event) = receiver.recv().await {
+                if matches!(
+                    event.state,
+                    ProgressState::Completed | ProgressState::Skipped | ProgressState::Failed
+                ) {
+                    completed += 1;
+                }
+                if last.elapsed() >= Duration::from_millis(250) {
+                    events.emit(AppEvent::ModpackStatus {
+                        message: format!("下载整合包文件：{completed}/{total}"),
+                        completed,
+                        total,
+                    });
+                    last = Instant::now();
+                }
+            }
+        });
+        let report = Downloader::new(self.transport.clone(), self.download_options())
+            .run(tasks, Some(sender))
+            .await;
+        let _ = relay.await;
+        if !report.is_success() {
+            let detail = report
+                .failed
+                .iter()
+                .take(3)
+                .map(|failure| format!("{}：{}", failure.task_id, failure.message))
+                .collect::<Vec<_>>()
+                .join("；");
+            return Err(AppError::Mods(format!("整合包文件下载失败：{detail}")));
+        }
+        for file in &files {
+            let relative = launcher_core::mrpack::validate_relative_path(&file.path)?;
+            let path = game_dir.join(relative);
+            if file.sha512().is_some() && !verify_file_hashes(&path, file)? {
+                let _ = tokio::fs::remove_file(&path).await;
+                return Err(AppError::Mods(format!(
+                    "整合包文件 SHA512 校验失败：{}",
+                    file.path
+                )));
+            }
+        }
+        self.events.emit(AppEvent::ModpackStatus {
+            message: "解压 overrides 与 client-overrides…".to_string(),
+            completed: total,
+            total,
+        });
+        let archive_for_extract = archive.to_path_buf();
+        let game_dir_for_extract = game_dir.clone();
+        let written = tokio::task::spawn_blocking(move || {
+            extract_overrides(&archive_for_extract, &game_dir_for_extract)
+        })
+        .await
+        .map_err(|error| AppError::Mods(format!("解压任务失败：{error}")))??;
+        let sources_path = game_dir.join(".nmcl-modrinth.json");
+        let mut sources: HashMap<String, ModrinthSource> = tokio::fs::read(&sources_path)
+            .await
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        for file in &files {
+            if let Some(filename) = Path::new(&file.path)
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+            {
+                if let Some(url) = file.download_url() {
+                    sources.insert(
+                        filename,
+                        ModrinthSource {
+                            project_id: String::new(),
+                            version_id: index.version_id.clone(),
+                            url: url.to_string(),
+                            sha1: file.sha1().map(str::to_string),
+                            size: file.file_size,
+                        },
+                    );
+                }
+            }
+        }
+        if !sources.is_empty() {
+            tokio::fs::write(&sources_path, serde_json::to_vec_pretty(&sources)?)
+                .await
+                .map_err(|error| AppError::Mods(format!("写入 Modrinth 来源清单失败：{error}")))?;
+        }
+        let metadata = serde_json::json!({
+            "name": display_name,
+            "versionId": index.version_id,
+            "summary": index.summary,
+            "overrides": written,
+        });
+        tokio::fs::write(
+            game_dir.join(".nmcl-mrpack.json"),
+            serde_json::to_vec_pretty(&metadata)?,
+        )
+        .await
+        .map_err(|error| AppError::Mods(format!("写入整合包元数据失败：{error}")))?;
+        self.events.emit(AppEvent::InstancesChanged);
+        self.events.emit(AppEvent::ModpackStatus {
+            message: format!("整合包安装完成：{written} 个覆盖文件"),
+            completed: total,
+            total,
+        });
+        Ok(instance)
+    }
+
+    /// 导出实例为标准 mrpack。
+    pub fn export_instance(&self, instance: Instance, destination: PathBuf) {
+        let Ok(runtime) = runtime() else {
+            return;
+        };
+        let service = self.clone();
+        runtime.spawn(async move {
+            let result =
+                tokio::task::spawn_blocking(move || export_mrpack(&instance, &destination)).await;
+            match result {
+                Ok(Ok(path)) => {
+                    service
+                        .events
+                        .emit(AppEvent::ModpackExportFinished { path });
+                }
+                Ok(Err(error)) => service.events.emit(AppEvent::ModpackFailed {
+                    message: error.to_string(),
+                }),
+                Err(error) => service.events.emit(AppEvent::ModpackFailed {
+                    message: format!("导出任务失败：{error}"),
+                }),
+            }
+        });
+    }
+
+    /// 复制实例目录并重命名副本。
+    pub fn clone_instance(&self, instance: Instance) -> Result<Instance> {
+        let name = self.unique_instance_name(&format!("{} 副本", instance.name()));
+        let destination = self.paths.instances_dir().join(&name);
+        copy_instance_dir(instance.root(), &destination)?;
+        let mut clone = Instance::open(&destination)?;
+        clone.config_mut().name = name;
+        clone.save()?;
+        self.events.emit(AppEvent::InstancesChanged);
+        Ok(clone)
+    }
+
+    pub fn delete_instance(&self, instance: Instance) -> Result<()> {
+        let root = instance.root().to_path_buf();
+        if !root.starts_with(self.paths.instances_dir()) {
+            return Err(AppError::Mods("实例路径不在 instances 目录内".to_string()));
+        }
+        std::fs::remove_dir_all(&root)
+            .map_err(|error| AppError::Mods(format!("删除实例失败：{error}")))?;
+        self.events.emit(AppEvent::InstancesChanged);
+        self.status(format!("已删除实例：{}", instance.name()));
+        Ok(())
+    }
+
+    pub fn set_instance_icon(&self, instance: Instance, icon_key: String) -> Result<()> {
+        let mut instance = instance;
+        instance.config_mut().icon_key = icon_key;
+        instance.save()?;
+        self.events.emit(AppEvent::InstancesChanged);
+        Ok(())
+    }
+
+    fn unique_instance_name(&self, base: &str) -> String {
+        let instances = self.paths.instances_dir();
+        let mut candidate = base.trim().to_string();
+        if candidate.is_empty() {
+            candidate = "整合包".to_string();
+        }
+        if !instances.join(&candidate).exists() {
+            return candidate;
+        }
+        for index in 2..1000 {
+            let next = format!("{base} ({index})");
+            if !instances.join(&next).exists() {
+                return next;
+            }
+        }
+        format!("{base} (copy)")
+    }
+
+    fn next_request_id(&self) -> u64 {
+        self.request_counter.fetch_add(1, Ordering::SeqCst) + 1
     }
 
     /// 递归收集 Modrinth 项目及 required 依赖，并批量下载到实例 mods。
@@ -1238,10 +1686,13 @@ impl AppService {
             instance_id: key.to_string(),
             message: format!("下载 {} 个文件（{} 个模组）…", tasks.len(), versions.len()),
         });
-        let downloader = Downloader::new(self.transport.clone(), self.download_options.clone());
+        let downloader = Downloader::new(self.transport.clone(), self.download_options());
         let report = downloader.run(tasks, None).await;
         let failed = report.failed.len();
         let total_skipped = skipped + report.skipped;
+        if failed == 0 {
+            self.record_modrinth_sources(instance, &versions).await?;
+        }
         let message = if failed == 0 {
             format!(
                 "安装完成：{} 个新增、{} 个跳过",
@@ -1277,6 +1728,39 @@ impl AppService {
         Ok(())
     }
 
+    async fn record_modrinth_sources(
+        &self,
+        instance: &Instance,
+        versions: &[ModrinthVersion],
+    ) -> Result<()> {
+        let path = instance.minecraft_dir().join(".nmcl-modrinth.json");
+        let mut sources: HashMap<String, ModrinthSource> = tokio::fs::read(&path)
+            .await
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        for version in versions {
+            if version.file.filename.trim().is_empty() {
+                continue;
+            }
+            sources.insert(
+                version.file.filename.clone(),
+                ModrinthSource {
+                    project_id: version.project_id.clone(),
+                    version_id: version.id.clone(),
+                    url: version.file.url.clone(),
+                    sha1: version.file.sha1.clone(),
+                    size: version.file.size,
+                },
+            );
+        }
+        let bytes = serde_json::to_vec_pretty(&sources)?;
+        tokio::fs::write(&path, bytes)
+            .await
+            .map_err(|error| AppError::Mods(format!("写入 Modrinth 来源清单失败：{error}")))?;
+        Ok(())
+    }
+
     async fn load_version_info(&self, id: &str) -> Result<VersionInfo> {
         let path = self
             .paths
@@ -1293,7 +1777,7 @@ impl AppService {
         let summary = manifest
             .find(id)
             .ok_or_else(|| AppError::Launch(format!("版本清单中找不到 {id}")))?;
-        let client = MetadataClient::with_mirror(self.transport.as_ref(), self.mirror.clone());
+        let client = MetadataClient::with_mirror(self.transport.as_ref(), self.mirror());
         let info = client.fetch_version(summary).await?;
         let bytes = serde_json::to_vec_pretty(&info)?;
         save_atomic(&path, &bytes)?;
@@ -1302,7 +1786,7 @@ impl AppService {
 
     async fn fetch_manifest(&self) -> Result<VersionManifestV2> {
         let cache = self.paths.meta_dir().join("version_manifest_v2.json");
-        let client = MetadataClient::with_mirror(self.transport.as_ref(), self.mirror.clone());
+        let client = MetadataClient::with_mirror(self.transport.as_ref(), self.mirror());
         match client.fetch_manifest().await {
             Ok(manifest) => {
                 if let Ok(bytes) = serde_json::to_vec_pretty(&manifest) {
@@ -1406,6 +1890,231 @@ fn runtime() -> Result<&'static tokio::runtime::Runtime> {
         Ok(runtime) => Ok(runtime),
         Err(message) => Err(AppError::Runtime(message.clone())),
     }
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct ModrinthSource {
+    project_id: String,
+    version_id: String,
+    url: String,
+    sha1: Option<String>,
+    size: u64,
+}
+
+fn copy_instance_dir(source: &Path, destination: &Path) -> Result<()> {
+    fn copy(source: &Path, destination: &Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(destination)?;
+        for entry in std::fs::read_dir(source)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            if name == "logs" || name == "crash-reports" {
+                continue;
+            }
+            let from = entry.path();
+            let to = destination.join(&name);
+            if from.is_dir() {
+                copy(&from, &to)?;
+            } else {
+                std::fs::copy(&from, &to)?;
+            }
+        }
+        Ok(())
+    }
+    if let Some(parent) = destination.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| AppError::Mods(format!("创建克隆目录失败：{error}")))?;
+    }
+    copy(source, destination).map_err(|error| AppError::Mods(format!("复制实例失败：{error}")))?;
+    Ok(())
+}
+
+fn export_mrpack(instance: &Instance, destination: &Path) -> Result<PathBuf> {
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+    use zip::{CompressionMethod, ZipWriter};
+
+    let game_dir = instance.minecraft_dir();
+    let sources_path = game_dir.join(".nmcl-modrinth.json");
+    let sources: HashMap<String, ModrinthSource> = std::fs::read(&sources_path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    let minecraft_version = instance
+        .minecraft_version()
+        .ok_or_else(|| AppError::Mods("实例缺少 Minecraft 版本".to_string()))?;
+    let loader = instance.loader();
+    let dependencies = dependencies_for(minecraft_version, loader, instance.loader_version());
+
+    let mut files = Vec::new();
+    let mods_dir = game_dir.join("mods");
+    let mut exported_names = HashSet::new();
+    if let Ok(entries) = std::fs::read_dir(&mods_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let Some(filename) = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+            else {
+                continue;
+            };
+            let Some(source) = sources.get(&filename) else {
+                continue;
+            };
+            let actual = launcher_core::file_sha1(&path);
+            if source.sha1.is_some() && actual != source.sha1 {
+                continue;
+            }
+            let mut hashes = std::collections::BTreeMap::new();
+            if let Some(sha1) = actual {
+                hashes.insert("sha1".to_string(), sha1);
+            }
+            let size = std::fs::metadata(&path)
+                .map(|meta| meta.len())
+                .unwrap_or(source.size);
+            files.push(launcher_core::MrpackFile {
+                path: format!("mods/{filename}"),
+                hashes,
+                env: launcher_core::MrpackEnv::default(),
+                downloads: vec![source.url.clone()],
+                file_size: size,
+            });
+            exported_names.insert(filename);
+        }
+    }
+
+    let index = launcher_core::MrpackIndex {
+        format_version: 1,
+        game: "minecraft".to_string(),
+        version_id: format!("nmcl-{}", chrono_like_stamp()),
+        name: instance.name().to_string(),
+        summary: "由 NMCL 导出".to_string(),
+        files,
+        dependencies,
+    };
+    let index_bytes = serde_json::to_vec_pretty(&index)?;
+    if let Some(parent) = destination.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| AppError::Mods(format!("创建导出目录失败：{error}")))?;
+    }
+    let temp = destination.with_extension("mrpack.tmp");
+    let file = std::fs::File::create(&temp)
+        .map_err(|error| AppError::Mods(format!("创建导出文件失败：{error}")))?;
+    let mut zip = ZipWriter::new(file);
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    zip.start_file(launcher_core::MRPACK_INDEX, options)
+        .map_err(|error| AppError::Mods(format!("写入 mrpack 索引失败：{error}")))?;
+    zip.write_all(&index_bytes)
+        .map_err(|error| AppError::Mods(format!("写入 mrpack 索引失败：{error}")))?;
+    if instance.pack_path().is_file() {
+        zip.start_file("mmc-pack.json", options)
+            .map_err(|error| AppError::Mods(format!("写入 mmc-pack 失败：{error}")))?;
+        zip.write_all(
+            &std::fs::read(instance.pack_path())
+                .map_err(|error| AppError::Mods(format!("读取 mmc-pack 失败：{error}")))?,
+        )
+        .map_err(|error| AppError::Mods(format!("写入 mmc-pack 失败：{error}")))?;
+    }
+    if instance.config_path().is_file() {
+        zip.start_file("instance.cfg", options)
+            .map_err(|error| AppError::Mods(format!("写入 instance.cfg 失败：{error}")))?;
+        zip.write_all(
+            &std::fs::read(instance.config_path())
+                .map_err(|error| AppError::Mods(format!("读取 instance.cfg 失败：{error}")))?,
+        )
+        .map_err(|error| AppError::Mods(format!("写入 instance.cfg 失败：{error}")))?;
+    }
+    add_dir_to_zip(&mut zip, &mods_dir, "overrides/mods", options, &|name| {
+        !exported_names.contains(name)
+    })?;
+    add_dir_to_zip(
+        &mut zip,
+        &game_dir.join("config"),
+        "overrides/config",
+        options,
+        &|_| true,
+    )?;
+    if game_dir.join("options.txt").is_file() {
+        zip.start_file("overrides/options.txt", options)
+            .map_err(|error| AppError::Mods(format!("写入 options.txt 失败：{error}")))?;
+        zip.write_all(
+            &std::fs::read(game_dir.join("options.txt"))
+                .map_err(|error| AppError::Mods(format!("读取 options.txt 失败：{error}")))?,
+        )
+        .map_err(|error| AppError::Mods(format!("写入 options.txt 失败：{error}")))?;
+    }
+    zip.finish()
+        .map_err(|error| AppError::Mods(format!("完成 mrpack 失败：{error}")))?;
+    std::fs::rename(&temp, destination)
+        .map_err(|error| AppError::Mods(format!("保存 mrpack 失败：{error}")))?;
+    Ok(destination.to_path_buf())
+}
+
+fn add_dir_to_zip(
+    zip: &mut zip::ZipWriter<std::fs::File>,
+    root: &Path,
+    prefix: &str,
+    options: zip::write::SimpleFileOptions,
+    include: &dyn Fn(&str) -> bool,
+) -> Result<()> {
+    use std::io::Write;
+    if !root.is_dir() {
+        return Ok(());
+    }
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let entries = std::fs::read_dir(&dir)
+            .map_err(|error| AppError::Mods(format!("读取导出目录失败：{error}")))?;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            let Some(name) = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+            else {
+                continue;
+            };
+            if !include(&name) {
+                continue;
+            }
+            let relative = path
+                .strip_prefix(root)
+                .map_err(|error| AppError::Mods(format!("导出相对路径失败：{error}")))?;
+            let archive_path =
+                format!("{prefix}/{}", relative.to_string_lossy().replace('\\', "/"));
+            zip.start_file(archive_path, options)
+                .map_err(|error| AppError::Mods(format!("写入覆盖文件失败：{error}")))?;
+            zip.write_all(
+                &std::fs::read(&path)
+                    .map_err(|error| AppError::Mods(format!("读取覆盖文件失败：{error}")))?,
+            )
+            .map_err(|error| AppError::Mods(format!("写入覆盖文件失败：{error}")))?;
+        }
+    }
+    Ok(())
+}
+
+fn download_options_for(settings: &GlobalSettings) -> DownloadOptions {
+    DownloadOptions {
+        concurrency: settings.max_concurrent,
+        retries: settings.retries,
+        request_timeout: Duration::from_secs(settings.timeout_secs),
+        ..DownloadOptions::default()
+    }
+}
+
+fn chrono_like_stamp() -> String {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    format!("{seconds}")
 }
 
 #[derive(Debug, Clone)]

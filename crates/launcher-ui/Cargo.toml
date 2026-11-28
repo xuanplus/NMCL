@@ -13,3 +13,4 @@ launcher-auth = { workspace = true }
 launcher-core = { workspace = true }
 launcher-net = { workspace = true }
 tokio = { workspace = true }
+anyhow = { workspace = true }
