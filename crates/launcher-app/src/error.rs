@@ -38,4 +38,7 @@ pub enum AppError {
 
     #[error("模组操作失败：{0}")]
     Mods(String),
+
+    #[error("加载器安装失败：{0}")]
+    Installer(String),
 }

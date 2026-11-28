@@ -26,6 +26,7 @@ pub use loader_meta::{
 pub use metadata::{MetadataClient, MOJANG_MANIFEST_URL};
 pub use mirror::Mirror;
 pub use modrinth::{
-    ModrinthClient, ModrinthDependency, ModrinthFile, ModrinthSearchHit, ModrinthVersion,
+    should_replace, ModrinthClient, ModrinthDependency, ModrinthFile, ModrinthSearchHit,
+    ModrinthVersion, VersionPriority,
 };
 pub use transport::{collect_bytes, ByteStream, HttpResponse, HttpTransport, ReqwestTransport};

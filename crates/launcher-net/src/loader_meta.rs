@@ -16,6 +16,8 @@ use launcher_core::VersionInfo;
 pub enum LoaderFlavor {
     Fabric,
     Quilt,
+    Forge,
+    NeoForge,
 }
 
 impl LoaderFlavor {
@@ -23,6 +25,8 @@ impl LoaderFlavor {
         match self {
             Self::Fabric => "fabric",
             Self::Quilt => "quilt",
+            Self::Forge => "forge",
+            Self::NeoForge => "neoforge",
         }
     }
 
@@ -30,6 +34,8 @@ impl LoaderFlavor {
         match self {
             Self::Fabric => "Fabric",
             Self::Quilt => "Quilt",
+            Self::Forge => "Forge",
+            Self::NeoForge => "NeoForge",
         }
     }
 
@@ -37,6 +43,8 @@ impl LoaderFlavor {
         match self {
             Self::Fabric => "https://meta.fabricmc.net/v2",
             Self::Quilt => "https://meta.quiltmc.org/v3",
+            Self::Forge => "https://maven.minecraftforge.net",
+            Self::NeoForge => "https://maven.neoforged.net/releases",
         }
     }
 }
@@ -73,16 +81,96 @@ impl<'a> LoaderMetaClient<'a> {
         flavor: LoaderFlavor,
         game_version: &str,
     ) -> Result<Vec<LoaderVersion>> {
-        let official = format!("{}/versions/loader/{game_version}", flavor.official_base());
-        let body = self
-            .fetch_with_fallback(flavor, &official, "loader versions")
-            .await?;
-        parse_versions(&body).map_err(|error| {
-            NetError::json(
-                format!("{} 加载器列表 {}", flavor.display_name(), game_version),
-                error,
-            )
-        })
+        match flavor {
+            LoaderFlavor::NeoForge => self.neoforge_versions(game_version).await,
+            LoaderFlavor::Forge => self.forge_versions(game_version).await,
+            LoaderFlavor::Fabric | LoaderFlavor::Quilt => {
+                let official = format!("{}/versions/loader/{game_version}", flavor.official_base());
+                let body = self
+                    .fetch_with_fallback(flavor, &official, "loader versions")
+                    .await?;
+                let mut versions = parse_versions(&body).map_err(|error| {
+                    NetError::json(
+                        format!("{} 加载器列表 {}", flavor.display_name(), game_version),
+                        error,
+                    )
+                })?;
+                sort_versions_desc(&mut versions);
+                Ok(versions)
+            }
+        }
+    }
+
+    async fn neoforge_versions(&self, game_version: &str) -> Result<Vec<LoaderVersion>> {
+        let bmcl_url = format!("{}/neoforge/list/{game_version}", Mirror::BMCLAPI_BASE);
+        let official_url =
+            "https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml";
+        let mut versions = if matches!(self.mirror, Mirror::Bmclapi) {
+            match collect_bytes(self.transport, &bmcl_url).await {
+                Ok(bytes) => parse_versions(&bytes).map_err(|error| {
+                    NetError::json(format!("BMCLAPI NeoForge 列表 {game_version}"), error)
+                })?,
+                Err(error) => {
+                    tracing::warn!(%error, "BMCLAPI NeoForge 列表失败，回退官方 Maven");
+                    Vec::new()
+                }
+            }
+        } else {
+            Vec::new()
+        };
+
+        if versions.is_empty() {
+            let body = collect_bytes(self.transport, official_url).await?;
+            versions = parse_xml_versions(&body, &neo_prefix(game_version))
+                .into_iter()
+                .map(|version| LoaderVersion {
+                    stable: is_stable_version(&version),
+                    version,
+                })
+                .collect();
+        }
+        sort_versions_desc(&mut versions);
+        Ok(versions)
+    }
+
+    async fn forge_versions(&self, game_version: &str) -> Result<Vec<LoaderVersion>> {
+        let bmcl_url = format!("{}/forge/minecraft/{game_version}", Mirror::BMCLAPI_BASE);
+        let official_url =
+            "https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.xml";
+        let mut versions = if matches!(self.mirror, Mirror::Bmclapi) {
+            match collect_bytes(self.transport, &bmcl_url).await {
+                Ok(bytes) => {
+                    let mut parsed = parse_versions(&bytes).map_err(|error| {
+                        NetError::json(format!("BMCLAPI Forge 列表 {game_version}"), error)
+                    })?;
+                    for version in &mut parsed {
+                        if !version.version.starts_with(game_version) {
+                            version.version = format!("{game_version}-{}", version.version);
+                        }
+                    }
+                    parsed
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "BMCLAPI Forge 列表失败，回退官方 Maven");
+                    Vec::new()
+                }
+            }
+        } else {
+            Vec::new()
+        };
+
+        if versions.is_empty() {
+            let body = collect_bytes(self.transport, official_url).await?;
+            versions = parse_xml_versions(&body, &format!("{game_version}-"))
+                .into_iter()
+                .map(|version| LoaderVersion {
+                    stable: is_stable_version(&version),
+                    version,
+                })
+                .collect();
+        }
+        sort_versions_desc(&mut versions);
+        Ok(versions)
     }
 
     /// 拉取 loader profile JSON 并解析成 VersionInfo 补丁层。
@@ -92,6 +180,11 @@ impl<'a> LoaderMetaClient<'a> {
         game_version: &str,
         loader_version: &str,
     ) -> Result<LoaderProfile> {
+        if matches!(flavor, LoaderFlavor::Forge | LoaderFlavor::NeoForge) {
+            return Err(NetError::InvalidResponse(
+                "Forge/NeoForge 通过安装器生成版本层，不使用 loader profile".to_string(),
+            ));
+        }
         let official = format!(
             "{}/versions/loader/{game_version}/{loader_version}/profile/json",
             flavor.official_base()
@@ -123,6 +216,7 @@ impl<'a> LoaderMetaClient<'a> {
         let mirror_url = match flavor {
             LoaderFlavor::Fabric => self.mirror.rewrite_fabric_meta(official),
             LoaderFlavor::Quilt => self.mirror.rewrite_quilt_meta(official),
+            LoaderFlavor::Forge | LoaderFlavor::NeoForge => official.to_string(),
         };
 
         let mut urls = Vec::new();
@@ -189,6 +283,39 @@ pub fn is_stable_version(version: &str) -> bool {
     !["alpha", "beta", "rc", "pre", "snapshot"]
         .iter()
         .any(|marker| lower.contains(marker))
+}
+
+/// NeoForge 版本的官方 Maven 前缀：1.21.4 -> 21.4.
+fn neo_prefix(game_version: &str) -> String {
+    let trimmed = game_version.strip_prefix("1.").unwrap_or(game_version);
+    format!("{trimmed}.")
+}
+
+fn parse_xml_versions(body: &[u8], prefix: &str) -> Vec<String> {
+    let text = String::from_utf8_lossy(body);
+    let mut versions = Vec::new();
+    for part in text.split("<version>").skip(1) {
+        let Some(end) = part.find("</version>") else {
+            continue;
+        };
+        let version = part[..end].trim();
+        if version.starts_with(prefix) && !versions.iter().any(|item| item == version) {
+            versions.push(version.to_string());
+        }
+    }
+    versions
+}
+
+fn sort_versions_desc(versions: &mut [LoaderVersion]) {
+    versions.sort_by_key(|left| std::cmp::Reverse(version_key(&left.version)));
+}
+
+fn version_key(version: &str) -> Vec<u64> {
+    version
+        .split(|character: char| !character.is_ascii_digit())
+        .filter(|part| !part.is_empty())
+        .filter_map(|part| part.parse::<u64>().ok())
+        .collect()
 }
 
 #[cfg(test)]
@@ -295,5 +422,62 @@ mod tests {
             profile.version.main_class,
             "net.fabricmc.loader.impl.launch.knot.KnotClient"
         );
+    }
+
+    #[tokio::test]
+    async fn neoforge_versions_fall_back_to_official_xml() {
+        let transport = MockTransport::new();
+        transport.push(MockResponse {
+            status: 404,
+            content_length: Some(0),
+            chunks: Vec::new(),
+        });
+        transport.push_bytes(
+            200,
+            br#"<metadata><versioning><versions>
+                <version>21.4.0-beta</version>
+                <version>21.4.161</version>
+                <version>21.3.1</version>
+            </versions></versioning></metadata>"#,
+        );
+        let client = LoaderMetaClient::new(&transport, Mirror::Bmclapi);
+        let versions = client
+            .versions(LoaderFlavor::NeoForge, "1.21.4")
+            .await
+            .expect("NeoForge 回退");
+        assert_eq!(versions[0].version, "21.4.161");
+        assert!(versions[0].stable);
+        assert!(versions
+            .iter()
+            .any(|item| item.version == "21.4.0-beta" && !item.stable));
+        assert!(transport.urls()[0].contains("/neoforge/list/1.21.4"));
+        assert!(transport.urls()[1].contains("maven-metadata.xml"));
+    }
+
+    #[tokio::test]
+    async fn forge_versions_fall_back_to_official_xml() {
+        let transport = MockTransport::new();
+        transport.push(MockResponse {
+            status: 500,
+            content_length: Some(0),
+            chunks: Vec::new(),
+        });
+        transport.push_bytes(
+            200,
+            br#"<metadata><versioning><versions>
+                <version>1.21.4-54.1.20</version>
+                <version>1.21.4-54.1.22</version>
+                <version>1.21.3-54.0.1</version>
+            </versions></versioning></metadata>"#,
+        );
+        let client = LoaderMetaClient::new(&transport, Mirror::Bmclapi);
+        let versions = client
+            .versions(LoaderFlavor::Forge, "1.21.4")
+            .await
+            .expect("Forge 回退");
+        assert_eq!(versions[0].version, "1.21.4-54.1.22");
+        assert_eq!(versions.len(), 2);
+        assert!(transport.urls()[0].contains("/forge/minecraft/1.21.4"));
+        assert!(transport.urls()[1].contains("maven-metadata.xml"));
     }
 }

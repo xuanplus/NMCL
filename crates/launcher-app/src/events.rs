@@ -1,9 +1,22 @@
 //! 应用事件总线。
 
 use launcher_net::{LoaderVersion, ModrinthSearchHit};
+use std::path::PathBuf;
 use tokio::sync::broadcast;
 
 use crate::launch::{InstanceState, JavaOption, LaunchStage, LogLevel, VersionOption};
+
+/// 一个本地模组的可用更新。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModUpdate {
+    pub path: PathBuf,
+    pub name: String,
+    pub current_version: String,
+    pub latest_version: String,
+    pub version_id: String,
+    pub file_name: String,
+    pub enabled: bool,
+}
 
 /// UI 可订阅的事件。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,6 +100,23 @@ pub enum AppEvent {
     },
     /// 本地模组列表发生变化。
     ModsChanged { instance_id: String },
+    /// 模组更新检查完成。
+    ModUpdatesLoaded {
+        instance_id: String,
+        updates: Vec<ModUpdate>,
+    },
+    /// 模组更新检查或替换失败。
+    ModUpdateFailed {
+        instance_id: String,
+        message: String,
+    },
+    /// Forge/NeoForge 安装器和 Processor 执行进度。
+    LoaderInstallProgress {
+        instance_id: String,
+        message: String,
+        completed: usize,
+        total: usize,
+    },
     /// 实例目录发生变化（新建/编辑）。
     InstancesChanged,
     /// 状态栏提示。

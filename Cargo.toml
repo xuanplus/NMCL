@@ -38,6 +38,7 @@ md-5 = "0.10"
 # ---- 序列化 ----
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+toml = "0.8"
 
 # ---- 异步 / 网络 ----
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "io-util", "process"] }

@@ -29,6 +29,9 @@ pub trait HttpTransport: Send + Sync {
         url: &'a str,
         range_start: Option<u64>,
     ) -> BoxFuture<'a, Result<HttpResponse>>;
+
+    /// 发送 JSON POST 并读入完整响应（Modrinth 批量更新接口需要）。
+    fn post_json<'a>(&'a self, url: &'a str, body: &'a [u8]) -> BoxFuture<'a, Result<Vec<u8>>>;
 }
 
 /// 基于 reqwest 的真实实现。
@@ -88,6 +91,29 @@ impl HttpTransport for ReqwestTransport {
                 content_length,
                 body: Box::pin(body),
             })
+        })
+    }
+
+    fn post_json<'a>(&'a self, url: &'a str, body: &'a [u8]) -> BoxFuture<'a, Result<Vec<u8>>> {
+        Box::pin(async move {
+            let url_text = url.to_string();
+            let response = self
+                .client
+                .post(url)
+                .header("content-type", "application/json")
+                .body(body.to_vec())
+                .send()
+                .await
+                .map_err(|error| NetError::request(url_text.clone(), error))?;
+            let status = response.status().as_u16();
+            if !(200..300).contains(&status) {
+                return Err(NetError::status(url, status));
+            }
+            response
+                .bytes()
+                .await
+                .map(|bytes| bytes.to_vec())
+                .map_err(|error| NetError::request(url_text, error))
         })
     }
 }

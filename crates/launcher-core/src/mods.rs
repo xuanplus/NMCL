@@ -9,6 +9,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
+use sha1::{Digest, Sha1};
 
 use crate::error::{CoreError, Result};
 
@@ -52,6 +53,7 @@ pub struct LocalMod {
     pub version: String,
     pub description: String,
     pub enabled: bool,
+    pub sha1: Option<String>,
 }
 
 impl LocalMod {
@@ -115,6 +117,7 @@ pub fn scan_local_mods(mods_dir: &Path) -> Result<Vec<LocalMod>> {
             metadata.version
         };
 
+        let sha1 = file_sha1(&path);
         mods.push(LocalMod {
             path,
             file_name,
@@ -123,6 +126,7 @@ pub fn scan_local_mods(mods_dir: &Path) -> Result<Vec<LocalMod>> {
             version,
             description: metadata.description,
             enabled,
+            sha1,
         });
     }
 
@@ -135,7 +139,28 @@ pub fn scan_local_mods(mods_dir: &Path) -> Result<Vec<LocalMod>> {
     Ok(mods)
 }
 
-/// 读取单个 JAR 的 Fabric/Quilt 元数据；损坏或缺失时返回 None。
+/// 计算文件 SHA1；读取失败时返回 None。
+pub fn file_sha1(path: &Path) -> Option<String> {
+    let mut file = fs::File::open(path).ok()?;
+    let mut hasher = Sha1::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer).ok()?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    let digest = hasher.finalize();
+    Some(
+        digest
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>(),
+    )
+}
+
+/// 读取单个 JAR 的 Fabric/Quilt/Forge/NeoForge 元数据；损坏或缺失时返回 None。
 pub fn read_mod_metadata(path: &Path) -> Option<ModMetadata> {
     let file = fs::File::open(path).ok()?;
     let mut archive = zip::ZipArchive::new(file).ok()?;
@@ -146,10 +171,16 @@ pub fn read_mod_metadata(path: &Path) -> Option<ModMetadata> {
     if let Some(json) = read_archive_json(&mut archive, "quilt.mod.json") {
         return Some(parse_quilt_metadata(&json));
     }
+    if let Some(text) = read_archive_text(&mut archive, "META-INF/neoforge.mods.toml") {
+        return parse_toml_metadata(&text);
+    }
+    if let Some(text) = read_archive_text(&mut archive, "META-INF/mods.toml") {
+        return parse_toml_metadata(&text);
+    }
     None
 }
 
-fn read_archive_json(archive: &mut zip::ZipArchive<fs::File>, target: &str) -> Option<Value> {
+fn read_archive_text(archive: &mut zip::ZipArchive<fs::File>, target: &str) -> Option<String> {
     const MAX_METADATA_BYTES: u64 = 2 * 1024 * 1024;
     let target_name = target.to_string();
     let name = {
@@ -168,7 +199,48 @@ fn read_archive_json(archive: &mut zip::ZipArchive<fs::File>, target: &str) -> O
     }
     let mut text = String::new();
     file.read_to_string(&mut text).ok()?;
+    Some(text)
+}
+
+fn read_archive_json(archive: &mut zip::ZipArchive<fs::File>, target: &str) -> Option<Value> {
+    let text = read_archive_text(archive, target)?;
     serde_json::from_str(&text).ok()
+}
+
+fn parse_toml_metadata(text: &str) -> Option<ModMetadata> {
+    let value: toml::Value = text.parse().ok()?;
+    let first = value.get("mods")?.as_array()?.first()?;
+    let id = toml_string(first, "modId");
+    if id.is_empty() {
+        return None;
+    }
+    let version = toml_string(first, "version");
+    Some(ModMetadata {
+        name: {
+            let display = toml_string(first, "displayName");
+            if display.is_empty() {
+                id.clone()
+            } else {
+                display
+            }
+        },
+        id,
+        version: if version.starts_with('$') {
+            String::new()
+        } else {
+            version
+        },
+        description: toml_string(first, "description"),
+    })
+}
+
+fn toml_string(table: &toml::Value, key: &str) -> String {
+    table
+        .get(key)
+        .and_then(toml::Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .to_string()
 }
 
 fn parse_fabric_metadata(json: &Value) -> ModMetadata {
@@ -305,6 +377,48 @@ mod tests {
             .expect("quilt");
         assert_eq!(quilted.name, "Quilted");
         assert_eq!(quilted.description, "Quilt 模组");
+    }
+
+    #[test]
+    fn scans_forge_and_neoforge_toml_metadata() {
+        let temp = tempdir().expect("临时目录");
+        let mods_dir = temp.path().join("mods");
+        fs::create_dir_all(&mods_dir).expect("目录");
+        write_jar(
+            &mods_dir.join("jei.jar"),
+            &[(
+                "META-INF/neoforge.mods.toml",
+                r#"modLoader="javafml"
+license="MIT"
+[[mods]]
+modId="jei"
+version="19.21.0.247"
+displayName="Just Enough Items"
+description="JEI 物品查询"
+"#,
+            )],
+        );
+        write_jar(
+            &mods_dir.join("forge-old.jar"),
+            &[(
+                "META-INF/mods.toml",
+                r#"modLoader="javafml"
+[[mods]]
+modId="oldmod"
+version="1.0.0"
+displayName="Old Mod"
+description="旧版 Forge 模组"
+"#,
+            )],
+        );
+        let mods = scan_local_mods(&mods_dir).expect("扫描");
+        let jei = mods.iter().find(|item| item.id == "jei").expect("jei");
+        assert_eq!(jei.name, "Just Enough Items");
+        assert_eq!(jei.version, "19.21.0.247");
+        assert_eq!(jei.description, "JEI 物品查询");
+        let old = mods.iter().find(|item| item.id == "oldmod").expect("old");
+        assert_eq!(old.name, "Old Mod");
+        assert!(old.has_metadata());
     }
 
     #[test]

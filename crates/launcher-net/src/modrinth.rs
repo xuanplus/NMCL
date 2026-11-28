@@ -3,6 +3,8 @@
 //! 只使用公开 API，不需要 API Key。搜索 facets 同时限定游戏版本与加载器；
 //! 版本选择优先取 primary 文件，并保留 required 依赖的 project_id 供上层递归安装。
 
+use std::collections::HashMap;
+
 use serde::Deserialize;
 
 use crate::error::{NetError, Result};
@@ -93,6 +95,19 @@ impl ModrinthVersion {
     }
 }
 
+/// 同一项目多个版本需求的优先级。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum VersionPriority {
+    Floating,
+    Pinned,
+    Explicit,
+}
+
+/// 新候选是否应替换当前已选版本；显式 > 固定 > 浮动。
+pub fn should_replace(current: VersionPriority, candidate: VersionPriority) -> bool {
+    candidate > current
+}
+
 /// Modrinth 客户端。
 pub struct ModrinthClient<'a> {
     transport: &'a dyn HttpTransport,
@@ -168,6 +183,39 @@ impl<'a> ModrinthClient<'a> {
                 self.game_version
             ))
         })
+    }
+
+    /// 批量检查本地文件 SHA1 是否有兼容更新。
+    pub async fn check_updates(
+        &self,
+        hashes: &[String],
+    ) -> Result<HashMap<String, ModrinthVersion>> {
+        if hashes.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let mut body = serde_json::json!({
+            "algorithm": "sha1",
+            "hashes": hashes,
+        });
+        if let Some(loader) = self.loader {
+            body["loaders"] = serde_json::json!([loader.as_str()]);
+        }
+        body["game_versions"] = serde_json::json!([self.game_version.clone()]);
+        let body = to_json(&body)?;
+        let url = format!("{API_BASE}/version_files/update");
+        let bytes = self.transport.post_json(&url, body.as_bytes()).await?;
+        let raw: HashMap<String, RawVersion> = serde_json::from_slice(&bytes)
+            .map_err(|error| NetError::json("Modrinth 更新检查", error))?;
+        let mut updates = HashMap::new();
+        for (hash, version) in raw {
+            match version.into_version() {
+                Ok(version) => {
+                    updates.insert(hash, version);
+                }
+                Err(error) => tracing::warn!(%error, "跳过无效的 Modrinth 更新记录"),
+            }
+        }
+        Ok(updates)
     }
 
     /// 按版本 id 拉取单个版本（用于只带 version_id 的必需依赖）。
@@ -378,6 +426,53 @@ mod tests {
         let version = client.version_by_id("abc").await.expect("版本");
         assert_eq!(version.project_id, "P7dR8mSH");
         assert_eq!(version.file.filename, "a.jar");
+    }
+
+    #[tokio::test]
+    async fn checks_updates_with_sha1_post() {
+        let transport = MockTransport::new();
+        transport.push_json(&serde_json::json!({
+            "aa": {
+                "id": "newversion",
+                "project_id": "AANobbMI",
+                "version_number": "0.7.0",
+                "game_versions": ["1.21.4"],
+                "loaders": ["fabric"],
+                "files": [{"url": "https://cdn.modrinth.com/sodium-new.jar", "filename": "sodium-new.jar", "size": 1, "primary": true, "hashes": {"sha1": "aa"}}]
+            }
+        }));
+        let client = ModrinthClient::new(&transport, "1.21.4", Some(LoaderFlavor::Fabric));
+        let updates = client
+            .check_updates(&["aa".to_string()])
+            .await
+            .expect("更新检查");
+        assert_eq!(updates["aa"].version_number, "0.7.0");
+        let (url, body) = &transport.posts()[0];
+        assert!(url.contains("/version_files/update"));
+        let body: serde_json::Value = serde_json::from_slice(body).expect("请求 JSON");
+        assert_eq!(body["algorithm"], "sha1");
+        assert_eq!(body["loaders"][0], "fabric");
+        assert_eq!(body["game_versions"][0], "1.21.4");
+    }
+
+    #[test]
+    fn priority_prefers_explicit_then_pinned() {
+        assert!(should_replace(
+            VersionPriority::Floating,
+            VersionPriority::Pinned
+        ));
+        assert!(should_replace(
+            VersionPriority::Pinned,
+            VersionPriority::Explicit
+        ));
+        assert!(!should_replace(
+            VersionPriority::Explicit,
+            VersionPriority::Pinned
+        ));
+        assert!(!should_replace(
+            VersionPriority::Pinned,
+            VersionPriority::Pinned
+        ));
     }
 
     #[test]

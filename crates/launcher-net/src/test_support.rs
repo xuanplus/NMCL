@@ -20,11 +20,14 @@ pub struct MockResponse {
 }
 
 /// 记录请求并回放预置响应的传输层。
+type PostLog = Arc<Mutex<Vec<(String, Vec<u8>)>>>;
+
 #[derive(Clone, Default)]
 pub struct MockTransport {
     responses: Arc<Mutex<VecDeque<MockResponse>>>,
     ranges: Arc<Mutex<Vec<Option<u64>>>>,
     urls: Arc<Mutex<Vec<String>>>,
+    posts: PostLog,
     active: Arc<AtomicUsize>,
     peak: Arc<AtomicUsize>,
     pub delay: Duration,
@@ -70,6 +73,10 @@ impl MockTransport {
         self.urls.lock().expect("urls 锁").clone()
     }
 
+    pub fn posts(&self) -> Vec<(String, Vec<u8>)> {
+        self.posts.lock().expect("posts 锁").clone()
+    }
+
     pub fn peak(&self) -> usize {
         self.peak.load(Ordering::SeqCst)
     }
@@ -112,6 +119,30 @@ impl HttpTransport for MockTransport {
                 content_length: response.content_length,
                 body: Box::pin(stream::iter(response.chunks)),
             })
+        })
+    }
+
+    fn post_json<'a>(&'a self, url: &'a str, body: &'a [u8]) -> BoxFuture<'a, Result<Vec<u8>>> {
+        let responses = self.responses.clone();
+        let posts = self.posts.clone();
+        Box::pin(async move {
+            posts
+                .lock()
+                .expect("posts 锁")
+                .push((url.to_string(), body.to_vec()));
+            let response = responses
+                .lock()
+                .expect("responses 锁")
+                .pop_front()
+                .ok_or_else(|| NetError::InvalidResponse("mock 没有剩余响应".to_string()))?;
+            if !(200..300).contains(&response.status) {
+                return Err(NetError::status(url, response.status));
+            }
+            let mut bytes = Vec::new();
+            for chunk in response.chunks {
+                bytes.extend_from_slice(&chunk?);
+            }
+            Ok(bytes)
         })
     }
 }

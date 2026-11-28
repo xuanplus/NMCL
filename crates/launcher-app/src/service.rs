@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use launcher_auth::{Account, AccountStore};
 use launcher_core::assets::AssetIndexFile;
+use launcher_core::installer::loader_profile_id;
 use launcher_core::launch::{
     asset_object_downloads, AuthInfo, LaunchOptions, LaunchPlan, MemorySettings, RemoteFile,
     DEFAULT_ASSET_BASE_URL,
@@ -18,9 +19,9 @@ use launcher_core::{
 };
 use launcher_java::{find_for, java_executable_for_home, probe, JavaInstallation};
 use launcher_net::{
-    DownloadOptions, DownloadTask, Downloader, HttpTransport, LoaderFlavor, LoaderMetaClient,
-    LoaderProfile, MetadataClient, Mirror, ModrinthClient, ModrinthVersion, ProgressEvent,
-    ProgressState, ReqwestTransport,
+    should_replace, DownloadOptions, DownloadTask, Downloader, HttpTransport, LoaderFlavor,
+    LoaderMetaClient, LoaderProfile, MetadataClient, Mirror, ModrinthClient, ModrinthVersion,
+    ProgressEvent, ProgressState, ReqwestTransport, VersionPriority,
 };
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{broadcast, mpsc};
@@ -490,6 +491,8 @@ impl AppService {
         cancel: &Arc<AtomicBool>,
     ) -> Result<Option<i32>> {
         self.check_cancel(cancel)?;
+        self.ensure_forge_loader(instance, key).await?;
+        self.check_cancel(cancel)?;
         self.emit_stage(key, LaunchStage::Resolving, "解析版本元数据");
         let version = self.resolve_for_instance(instance).await?;
         let loader = instance.loader();
@@ -804,6 +807,77 @@ impl AppService {
         Ok(source)
     }
 
+    /// Forge/NeoForge 首次启动时执行安装器，已有完整标记则直接复用。
+    async fn ensure_forge_loader(&self, instance: &Instance, key: &str) -> Result<()> {
+        let loader = instance.loader();
+        if !matches!(loader, ModLoaderKind::Forge | ModLoaderKind::NeoForge) {
+            return Ok(());
+        }
+        let Some(mc_version) = instance.minecraft_version().map(str::to_string) else {
+            return Err(AppError::Launch("实例缺少 Minecraft 版本".to_string()));
+        };
+        let Some(loader_version) = instance.loader_version().map(str::to_string) else {
+            return Err(AppError::Launch(format!(
+                "{} 实例缺少加载器版本（mmc-pack.json）",
+                loader.display_name()
+            )));
+        };
+        let profile_id = loader_profile_id(loader, &mc_version, &loader_version)?;
+        let version_path = self
+            .paths
+            .versions_dir()
+            .join(&profile_id)
+            .join(format!("{profile_id}.json"));
+        let marker = self
+            .paths
+            .versions_dir()
+            .join(&profile_id)
+            .join(".installed");
+        if version_path.is_file() && marker.is_file() {
+            return Ok(());
+        }
+
+        self.emit_log(
+            key,
+            LogLevel::Info,
+            format!(
+                "首次启动：安装 {} {}（Processor 管线）",
+                loader.display_name(),
+                loader_version
+            ),
+        );
+        let base_version = self.load_version_info(&mc_version).await?;
+        let java = if let Some(path) = instance.config().java_path.clone() {
+            if path.is_dir() {
+                java_executable_for_home(&path)
+            } else {
+                path
+            }
+        } else {
+            let result = tokio::task::spawn_blocking(move || find_for(21))
+                .await
+                .map_err(|error| AppError::Launch(format!("Java 探测任务失败：{error}")))?;
+            result?.executable
+        };
+
+        let job = crate::installer::InstallerJob {
+            paths: self.paths.clone(),
+            transport: self.transport.clone(),
+            download_options: self.download_options.clone(),
+            events: self.events.clone(),
+            instance_id: key.to_string(),
+            loader,
+            minecraft_version: mc_version,
+            loader_version,
+            java,
+            base_version,
+            mirror: self.mirror.clone(),
+        };
+        let installed = crate::installer::install_loader(&job).await?;
+        self.emit_log(key, LogLevel::Info, format!("加载器安装完成：{installed}"));
+        Ok(())
+    }
+
     /// 解析实例版本：Vanilla 走 inheritsFrom 合并，Fabric/Quilt 走分层合并。
     async fn resolve_for_instance(&self, instance: &Instance) -> Result<VersionInfo> {
         let base_id = instance
@@ -817,9 +891,26 @@ impl AppService {
             return Ok(VersionResolver::new(&source).resolve(&base_id)?);
         }
 
+        if matches!(loader, ModLoaderKind::Forge | ModLoaderKind::NeoForge) {
+            let loader_version = instance
+                .loader_version()
+                .ok_or_else(|| {
+                    AppError::Launch(format!(
+                        "{} 实例缺少加载器版本（mmc-pack.json）",
+                        loader.display_name()
+                    ))
+                })?
+                .to_string();
+            let layer_id = loader_profile_id(loader, &base_id, &loader_version)?;
+            let layer = self.load_version_info(&layer_id).await?;
+            source.insert(layer_id.clone(), layer);
+            let ids = vec![base_id, layer_id];
+            return Ok(VersionResolver::new(&source).resolve_layered(&ids)?);
+        }
+
         let Some(flavor) = loader_flavor(loader) else {
             return Err(AppError::Launch(format!(
-                "{} 加载器将在 Phase 4B 接入",
+                "{} 加载器暂不支持",
                 loader.display_name()
             )));
         };
@@ -878,6 +969,171 @@ impl AppService {
         Ok(profile)
     }
 
+    /// 检查本地模组 SHA1 是否有 Modrinth 兼容更新。
+    pub fn check_mod_updates(&self, instance: Instance) {
+        let service = self.clone();
+        let Ok(runtime) = runtime() else {
+            self.status("异步运行时不可用，无法检查更新");
+            return;
+        };
+        runtime.spawn(async move {
+            let key = instance_key(&instance);
+            match service.check_mod_updates_inner(&instance).await {
+                Ok(updates) => {
+                    let count = updates.len();
+                    service.events.emit(AppEvent::ModUpdatesLoaded {
+                        instance_id: key.clone(),
+                        updates,
+                    });
+                    service.status(format!("更新检查完成：{count} 个可更新"));
+                }
+                Err(error) => {
+                    service.events.emit(AppEvent::ModUpdateFailed {
+                        instance_id: key,
+                        message: error.to_string(),
+                    });
+                }
+            }
+        });
+    }
+
+    async fn check_mod_updates_inner(
+        &self,
+        instance: &Instance,
+    ) -> Result<Vec<crate::events::ModUpdate>> {
+        let Some(flavor) = loader_flavor(instance.loader()) else {
+            return Err(AppError::Mods("该实例不支持 Modrinth 更新检查".to_string()));
+        };
+        let Some(game_version) = instance.minecraft_version().map(str::to_string) else {
+            return Err(AppError::Mods("实例缺少 Minecraft 版本".to_string()));
+        };
+        let local = self.local_mods(instance)?;
+        let hashes: Vec<String> = local.iter().filter_map(|item| item.sha1.clone()).collect();
+        if hashes.is_empty() {
+            self.status("本地没有可用于更新检查的模组");
+            return Ok(Vec::new());
+        }
+        self.status(format!("正在检查 {} 个模组的更新…", hashes.len()));
+        let client = ModrinthClient::new(self.transport.as_ref(), game_version, Some(flavor));
+        let found = client.check_updates(&hashes).await?;
+        let mut updates = Vec::new();
+        for item in local {
+            let Some(sha1) = item.sha1.as_deref() else {
+                continue;
+            };
+            let Some(version) = found.get(sha1) else {
+                continue;
+            };
+            if version.file.filename == item.file_name && version.version_number == item.version {
+                continue;
+            }
+            updates.push(crate::events::ModUpdate {
+                path: item.path.clone(),
+                name: item.name.clone(),
+                current_version: item.version.clone(),
+                latest_version: version.version_number.clone(),
+                version_id: version.id.clone(),
+                file_name: version.file.filename.clone(),
+                enabled: item.enabled,
+            });
+        }
+        updates.sort_by(|left, right| left.name.cmp(&right.name));
+        Ok(updates)
+    }
+
+    /// 下载并替换一个模组更新，保留启停状态。
+    pub fn update_mod(&self, instance: Instance, update: crate::events::ModUpdate) {
+        let service = self.clone();
+        let Ok(runtime) = runtime() else {
+            self.status("异步运行时不可用，无法更新模组");
+            return;
+        };
+        runtime.spawn(async move {
+            let key = instance_key(&instance);
+            match service.update_mod_inner(&instance, &update).await {
+                Ok(()) => {
+                    service.events.emit(AppEvent::ModsChanged {
+                        instance_id: key.clone(),
+                    });
+                    service.events.emit(AppEvent::ModInstallFinished {
+                        instance_id: key,
+                        installed: 1,
+                        skipped: 0,
+                        failed: 0,
+                        message: format!("{} 已更新到 {}", update.name, update.latest_version),
+                    });
+                }
+                Err(error) => {
+                    service.events.emit(AppEvent::ModUpdateFailed {
+                        instance_id: key,
+                        message: format!("更新 {} 失败：{error}", update.name),
+                    });
+                }
+            }
+        });
+    }
+
+    async fn update_mod_inner(
+        &self,
+        instance: &Instance,
+        update: &crate::events::ModUpdate,
+    ) -> Result<()> {
+        let Some(flavor) = loader_flavor(instance.loader()) else {
+            return Err(AppError::Mods("该实例不支持 Modrinth 更新".to_string()));
+        };
+        let Some(game_version) = instance.minecraft_version().map(str::to_string) else {
+            return Err(AppError::Mods("实例缺少 Minecraft 版本".to_string()));
+        };
+        let client = ModrinthClient::new(self.transport.as_ref(), game_version, Some(flavor));
+        let version = client.version_by_id(&update.version_id).await?;
+        let file_name = if update.enabled {
+            version.file.filename.clone()
+        } else {
+            format!("{}.disabled", version.file.filename)
+        };
+        let mods_dir = instance.mods_dir();
+        tokio::fs::create_dir_all(&mods_dir)
+            .await
+            .map_err(|error| AppError::Mods(format!("创建 mods 目录失败：{error}")))?;
+        let destination = mods_dir.join(&file_name);
+        let mut task = DownloadTask::new(
+            update.name.clone(),
+            version.file.url.clone(),
+            destination.clone(),
+        );
+        if let Some(sha1) = version.file.sha1.clone() {
+            task = task.with_sha1(sha1);
+        }
+        if version.file.size > 0 {
+            task = task.with_size(version.file.size);
+        }
+        self.status(format!(
+            "正在更新 {} → {}…",
+            update.name, version.version_number
+        ));
+        let report = Downloader::new(self.transport.clone(), self.download_options.clone())
+            .run(vec![task], None)
+            .await;
+        if !report.is_success() {
+            let detail = report
+                .failed
+                .first()
+                .map(|failure| failure.message.clone())
+                .unwrap_or_else(|| "未知错误".to_string());
+            return Err(AppError::Mods(format!("下载更新失败：{detail}")));
+        }
+        if update.path != destination && update.path.is_file() {
+            tokio::fs::remove_file(&update.path)
+                .await
+                .map_err(|error| AppError::Mods(format!("删除旧模组失败：{error}")))?;
+        }
+        self.status(format!(
+            "{} 已更新到 {}",
+            update.name, version.version_number
+        ));
+        Ok(())
+    }
+
     /// 递归收集 Modrinth 项目及 required 依赖，并批量下载到实例 mods。
     async fn install_mod_flow(
         &self,
@@ -896,38 +1152,52 @@ impl AppService {
         let client = ModrinthClient::new(self.transport.as_ref(), game_version, Some(flavor));
 
         let mut queue = VecDeque::new();
-        queue.push_back(ModDependency::Project(project_id.to_string()));
-        let mut seen_projects = HashSet::new();
+        queue.push_back(ModDependency::Project(
+            project_id.to_string(),
+            VersionPriority::Explicit,
+        ));
+        let mut selected: HashMap<String, (ModrinthVersion, VersionPriority)> = HashMap::new();
         let mut seen_versions = HashSet::new();
-        let mut versions: Vec<ModrinthVersion> = Vec::new();
 
         while let Some(dependency) = queue.pop_front() {
-            if versions.len() >= 64 {
+            if selected.len() >= 64 {
                 break;
             }
-            let version = match dependency {
-                ModDependency::Project(project) => {
-                    if !seen_projects.insert(project.clone()) {
-                        continue;
+            let (priority, version) = match dependency {
+                ModDependency::Project(project, priority) => {
+                    if let Some((_, current)) = selected.get(&project) {
+                        if !should_replace(*current, priority) {
+                            continue;
+                        }
                     }
-                    client.best_version(&project).await?
+                    (priority, client.best_version(&project).await?)
                 }
-                ModDependency::Version(version_id) => {
+                ModDependency::Version(version_id, priority) => {
                     if !seen_versions.insert(version_id.clone()) {
                         continue;
                     }
-                    client.version_by_id(&version_id).await?
+                    let version = client.version_by_id(&version_id).await?;
+                    if let Some((_, current)) = selected.get(&version.project_id) {
+                        if !should_replace(*current, priority) {
+                            continue;
+                        }
+                    }
+                    (priority, version)
                 }
             };
             for project in version.required_project_ids() {
-                queue.push_back(ModDependency::Project(project));
+                if project != version.project_id {
+                    queue.push_back(ModDependency::Project(project, VersionPriority::Floating));
+                }
             }
             for version_id in version.required_version_ids() {
-                queue.push_back(ModDependency::Version(version_id));
+                queue.push_back(ModDependency::Version(version_id, VersionPriority::Pinned));
             }
-            versions.push(version);
+            selected.insert(version.project_id.clone(), (version, priority));
         }
 
+        let versions: Vec<ModrinthVersion> =
+            selected.into_values().map(|(version, _)| version).collect();
         if versions.is_empty() {
             return Err(AppError::Mods("没有找到可安装的版本".to_string()));
         }
@@ -1140,14 +1410,16 @@ fn runtime() -> Result<&'static tokio::runtime::Runtime> {
 
 #[derive(Debug, Clone)]
 enum ModDependency {
-    Project(String),
-    Version(String),
+    Project(String, VersionPriority),
+    Version(String, VersionPriority),
 }
 
 fn loader_flavor(loader: ModLoaderKind) -> Option<LoaderFlavor> {
     match loader {
         ModLoaderKind::Fabric => Some(LoaderFlavor::Fabric),
         ModLoaderKind::Quilt => Some(LoaderFlavor::Quilt),
+        ModLoaderKind::Forge => Some(LoaderFlavor::Forge),
+        ModLoaderKind::NeoForge => Some(LoaderFlavor::NeoForge),
         _ => None,
     }
 }

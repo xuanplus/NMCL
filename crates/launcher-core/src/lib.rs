@@ -16,6 +16,7 @@
 
 pub mod assets;
 pub mod error;
+pub mod installer;
 pub mod instance;
 pub mod launch;
 pub mod manifest;
@@ -28,6 +29,11 @@ pub mod version;
 pub use error::{CoreError, Result};
 
 pub use assets::{AssetIndexFile, AssetObject};
+pub use installer::{
+    loader_profile_id, main_class_from_manifest, processor_classpath, resolve_data,
+    resolve_processor_args, resolve_token, InstallDataValue, InstallProfile, InstallerBundle,
+    InstallerPaths, Processor,
+};
 pub use instance::{
     Instance, InstanceConfig, InstanceStore, InstanceType, MmcComponent, MmcPack, MmcRequirement,
     ModLoaderKind,
@@ -42,8 +48,8 @@ pub use manifest::{
 };
 pub use modloader::{Loader, ModLoader};
 pub use mods::{
-    read_mod_metadata, remove_mod, scan_local_mods, set_mod_enabled, LocalMod, ModMetadata,
-    ModPlatform,
+    file_sha1, read_mod_metadata, remove_mod, scan_local_mods, set_mod_enabled, LocalMod,
+    ModMetadata, ModPlatform,
 };
 pub use paths::CorePaths;
 pub use rules::{is_allowed, Arch, OsEnvironment, OsName, Rule, RuleAction, RuleSet};

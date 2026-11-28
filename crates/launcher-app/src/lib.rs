@@ -5,11 +5,12 @@
 
 pub mod error;
 pub mod events;
+pub mod installer;
 pub mod launch;
 pub mod service;
 
 pub use error::{AppError, Result};
-pub use events::{AppEvent, EventBus};
+pub use events::{AppEvent, EventBus, ModUpdate};
 pub use launch::{
     classify_log_line, instance_key, terminate_process, InstanceState, JavaOption, LaunchStage,
     LogLevel, VersionOption,

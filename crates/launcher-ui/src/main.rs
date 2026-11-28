@@ -13,7 +13,8 @@ use gpui::{
 };
 use gpui_platform::application;
 use launcher_app::{
-    instance_key, AppEvent, AppService, InstanceState, JavaOption, LogLevel, VersionOption,
+    instance_key, AppEvent, AppService, InstanceState, JavaOption, LogLevel, ModUpdate,
+    VersionOption,
 };
 use launcher_auth::{offline_uuid, Account};
 use launcher_core::instance::split_shell_like;
@@ -58,6 +59,8 @@ enum LoaderChoice {
     Vanilla,
     Fabric,
     Quilt,
+    Forge,
+    NeoForge,
 }
 
 impl LoaderChoice {
@@ -66,6 +69,8 @@ impl LoaderChoice {
             Self::Vanilla => "原版 (None)",
             Self::Fabric => "Fabric",
             Self::Quilt => "Quilt",
+            Self::Forge => "Forge",
+            Self::NeoForge => "NeoForge",
         }
     }
 
@@ -74,6 +79,8 @@ impl LoaderChoice {
             Self::Vanilla => None,
             Self::Fabric => Some(ModLoaderKind::Fabric),
             Self::Quilt => Some(ModLoaderKind::Quilt),
+            Self::Forge => Some(ModLoaderKind::Forge),
+            Self::NeoForge => Some(ModLoaderKind::NeoForge),
         }
     }
 }
@@ -159,6 +166,8 @@ struct NmclApp {
     mod_search_results: Vec<ModrinthSearchHit>,
     mod_search_loading: bool,
     mod_install_status: Option<String>,
+    mod_updates: Vec<ModUpdate>,
+    mod_update_status: Option<String>,
 
     show_logs: bool,
     auto_scroll: bool,
@@ -257,6 +266,8 @@ impl NmclApp {
             mod_search_results: Vec::new(),
             mod_search_loading: false,
             mod_install_status: None,
+            mod_updates: Vec::new(),
+            mod_update_status: None,
             show_logs: false,
             auto_scroll: true,
             logs: Rc::new(RefCell::new(Vec::new())),
@@ -374,6 +385,8 @@ impl NmclApp {
                 let current_loader = match self.add_loader {
                     LoaderChoice::Fabric => "fabric",
                     LoaderChoice::Quilt => "quilt",
+                    LoaderChoice::Forge => "forge",
+                    LoaderChoice::NeoForge => "neoforge",
                     LoaderChoice::Vanilla => "",
                 };
                 let current_game = self.add_selected_version.clone().unwrap_or_default();
@@ -384,11 +397,7 @@ impl NmclApp {
                     self.add_loader_state = VersionsState::Loaded;
                     self.status = format!(
                         "{} 已加载 {} 个加载器版本",
-                        match self.add_loader {
-                            LoaderChoice::Fabric => "Fabric",
-                            LoaderChoice::Quilt => "Quilt",
-                            LoaderChoice::Vanilla => "原版",
-                        },
+                        self.add_loader.label(),
                         versions.len()
                     );
                     self.add_loader_versions = versions;
@@ -402,6 +411,20 @@ impl NmclApp {
                     }
                 }
             }
+            AppEvent::LoaderInstallProgress {
+                instance_id,
+                message,
+                completed,
+                total,
+            } => {
+                if self.selected_id.as_deref() == Some(instance_id.as_str()) {
+                    self.status = if total > 1 {
+                        format!("{message}（{completed}/{total}）")
+                    } else {
+                        message
+                    };
+                }
+            }
             AppEvent::LoaderVersionsFailed {
                 loader,
                 game_version,
@@ -410,6 +433,8 @@ impl NmclApp {
                 let current_loader = match self.add_loader {
                     LoaderChoice::Fabric => "fabric",
                     LoaderChoice::Quilt => "quilt",
+                    LoaderChoice::Forge => "forge",
+                    LoaderChoice::NeoForge => "neoforge",
                     LoaderChoice::Vanilla => "",
                 };
                 if self.show_add_instance
@@ -456,6 +481,29 @@ impl NmclApp {
                 if self.edit_instance_key().as_deref() == Some(instance_id.as_str()) {
                     self.reload_local_mods();
                 }
+            }
+            AppEvent::ModUpdatesLoaded {
+                instance_id,
+                updates,
+            } => {
+                if self.edit_instance_key().as_deref() == Some(instance_id.as_str()) {
+                    let count = updates.len();
+                    self.mod_updates = updates;
+                    self.mod_update_status = Some(if count == 0 {
+                        "所有模组均为最新版本".to_string()
+                    } else {
+                        format!("发现 {count} 个可更新模组")
+                    });
+                }
+            }
+            AppEvent::ModUpdateFailed {
+                instance_id,
+                message,
+            } => {
+                if self.edit_instance_key().as_deref() == Some(instance_id.as_str()) {
+                    self.mod_update_status = Some(message.clone());
+                }
+                self.status = message;
             }
             AppEvent::InstancesChanged => self.reload_instances(),
             AppEvent::Status(message) => self.status = message,
@@ -2098,8 +2146,8 @@ impl NmclApp {
                                 .child(loader_chip("原版 (None)", LoaderChoice::Vanilla, true, cx))
                                 .child(loader_chip("Fabric", LoaderChoice::Fabric, true, cx))
                                 .child(loader_chip("Quilt", LoaderChoice::Quilt, true, cx))
-                                .child(loader_chip("Forge", LoaderChoice::Vanilla, false, cx))
-                                .child(loader_chip("NeoForge", LoaderChoice::Vanilla, false, cx)),
+                                .child(loader_chip("Forge", LoaderChoice::Forge, true, cx))
+                                .child(loader_chip("NeoForge", LoaderChoice::NeoForge, true, cx)),
                         )
                         .child(
                             div()
@@ -2475,6 +2523,13 @@ impl NmclApp {
 
         let local_mods = Rc::new(self.local_mods.clone());
         let local_count = local_mods.len();
+        let updates = Rc::new(
+            self.mod_updates
+                .iter()
+                .cloned()
+                .map(|update| (update.path.clone(), update))
+                .collect::<HashMap<_, _>>(),
+        );
         let entity = cx.entity().downgrade();
         let local_list = if local_count == 0 {
             div()
@@ -2507,6 +2562,54 @@ impl NmclApp {
                                     let enabled = item.enabled;
                                     let entity_toggle = entity.clone();
                                     let entity_delete = entity.clone();
+                                    let entity_update = entity.clone();
+                                    let update = updates.get(&item.path).cloned();
+                                    let badge = update
+                                        .as_ref()
+                                        .map(|update| {
+                                            div()
+                                                .px(px(6.))
+                                                .py(px(1.))
+                                                .rounded_sm()
+                                                .bg(rgb(0xfff4e5))
+                                                .text_xs()
+                                                .text_color(rgb(0xb45309))
+                                                .child(format!("可更新 {}", update.latest_version))
+                                        })
+                                        .unwrap_or_else(|| div());
+                                    let update_button = update.as_ref().map(|update| {
+                                        let update_for_click = update.clone();
+                                        div()
+                                            .id(SharedString::from(format!(
+                                                "update-mod-{}",
+                                                item.file_name
+                                            )))
+                                            .px(px(8.))
+                                            .h(px(24.))
+                                            .flex()
+                                            .items_center()
+                                            .rounded_sm()
+                                            .bg(rgb(0xfff4e5))
+                                            .text_xs()
+                                            .text_color(rgb(0xb45309))
+                                            .cursor_pointer()
+                                            .child("更新")
+                                            .on_click(move |_, _, app| {
+                                                let update = update_for_click.clone();
+                                                let _ = entity_update.update(app, |this, cx| {
+                                                    if let Some(instance) =
+                                                        this.current_edit_instance()
+                                                    {
+                                                        this.mod_update_status = Some(format!(
+                                                            "正在更新 {}…",
+                                                            update.name
+                                                        ));
+                                                        this.service.update_mod(instance, update);
+                                                        cx.notify();
+                                                    }
+                                                });
+                                            })
+                                    });
                                     div()
                                         .id(SharedString::from(format!(
                                             "local-mod-{}",
@@ -2550,7 +2653,8 @@ impl NmclApp {
                                                                 .text_xs()
                                                                 .text_color(rgb(MUTED))
                                                                 .child(item.version.clone()),
-                                                        ),
+                                                        )
+                                                        .child(badge),
                                                 )
                                                 .child(
                                                     div()
@@ -2564,6 +2668,7 @@ impl NmclApp {
                                                         }),
                                                 ),
                                         )
+                                        .children(update_button)
                                         .child(
                                             div()
                                                 .id(SharedString::from(format!(
@@ -2759,23 +2864,55 @@ impl NmclApp {
                     )
                     .child(
                         div()
-                            .id("refresh-local-mods")
-                            .text_xs()
-                            .text_color(rgb(ACCENT_DARK))
-                            .cursor_pointer()
-                            .child("刷新列表")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.reload_local_mods();
-                                cx.notify();
-                            })),
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .child(
+                                div()
+                                    .id("check-mod-updates")
+                                    .text_xs()
+                                    .text_color(rgb(0xb45309))
+                                    .cursor_pointer()
+                                    .child("检查更新")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.mod_update_status = Some("正在检查更新…".to_string());
+                                        if let Some(instance) = this.current_edit_instance() {
+                                            this.service.check_mod_updates(instance);
+                                        }
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .id("refresh-local-mods")
+                                    .text_xs()
+                                    .text_color(rgb(ACCENT_DARK))
+                                    .cursor_pointer()
+                                    .child("刷新列表")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.reload_local_mods();
+                                        cx.notify();
+                                    })),
+                            ),
                     ),
             )
             .child(local_list)
+            .when_some(self.mod_update_status.clone(), |panel, message| {
+                panel.child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(0xb45309))
+                        .child(message),
+                )
+            })
             .child(
                 div()
                     .text_xs()
                     .text_color(rgb(MUTED))
-                    .child("Modrinth 搜索（自动限定当前 MC 版本与 Fabric/Quilt 加载器）"),
+                    .child(format!(
+                        "Modrinth 搜索（自动限定当前 MC 版本与 {} 加载器）",
+                        loader_label
+                    )),
             )
             .when(is_modded, |panel| {
                 panel
