@@ -1166,7 +1166,6 @@ impl NmclApp {
 
     fn content_add_menu(&mut self, kind: PackKind, cx: &mut Context<Self>) -> Div {
         div()
-            .w(px(168.))
             .p(px(4.))
             .flex()
             .flex_col()
@@ -1219,7 +1218,6 @@ impl NmclApp {
 
     fn mod_add_menu(&mut self, cx: &mut Context<Self>) -> Div {
         div()
-            .w(px(168.))
             .p(px(4.))
             .flex()
             .flex_col()
@@ -4914,6 +4912,7 @@ impl NmclApp {
         }
 
         div()
+            .relative()
             .flex()
             .flex_col()
             .gap(px(12.))
@@ -4945,53 +4944,33 @@ impl NmclApp {
                             .flex()
                             .gap(px(8.))
                             .child(
-                                div()
-                                    .relative()
-                                    .child(
-                                        div()
-                                            .id("content-add")
-                                            .h(px(28.))
-                                            .px(px(10.))
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(5.))
-                                            .rounded_md()
-                                            .bg(rgb(theme_accent()))
-                                            .text_color(rgb(theme_on_accent()))
-                                            .text_xs()
-                                            .cursor_pointer()
-                                            .hover(|style| style.opacity(0.9))
-                                            .child(Icon::Plus.render(13., theme_on_accent()))
-                                            .child(format!("添加{}", kind.label()))
-                                            .child(Icon::ChevronDown.render(11., theme_on_accent()))
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.show_content_menu =
-                                                    if this.show_content_menu == Some(kind) {
-                                                        None
-                                                    } else {
-                                                        Some(kind)
-                                                    };
-                                                cx.notify();
-                                            })),
-                                    )
-                                    .children(menu.map(|menu| {
-                                        div()
-                                            .absolute()
-                                            .top(px(34.))
-                                            .right(px(0.))
-                                            .w(px(168.))
-                                            .child(menu)
-                                            .with_animation(
-                                                SharedString::from(format!(
-                                                    "content-menu-{}",
-                                                    kind.label()
-                                                )),
-                                                Animation::new(Duration::from_millis(120)),
-                                                |el, delta| {
-                                                    el.opacity(delta).mt(px((1.0 - delta) * -4.0))
-                                                },
-                                            )
-                                    })),
+                                div().relative().child(
+                                    div()
+                                        .id("content-add")
+                                        .h(px(28.))
+                                        .px(px(10.))
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(5.))
+                                        .rounded_md()
+                                        .bg(rgb(theme_accent()))
+                                        .text_color(rgb(theme_on_accent()))
+                                        .text_xs()
+                                        .cursor_pointer()
+                                        .hover(|style| style.opacity(0.9))
+                                        .child(Icon::Plus.render(13., theme_on_accent()))
+                                        .child(format!("添加{}", kind.label()))
+                                        .child(Icon::ChevronDown.render(11., theme_on_accent()))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.show_content_menu =
+                                                if this.show_content_menu == Some(kind) {
+                                                    None
+                                                } else {
+                                                    Some(kind)
+                                                };
+                                            cx.notify();
+                                        })),
+                                ),
                             )
                             .child(
                                 div()
@@ -5037,6 +5016,18 @@ impl NmclApp {
                     .overflow_y_scroll()
                     .child(rows),
             )
+            .children(menu.map(|menu| {
+                div()
+                    .absolute()
+                    .top(px(34.))
+                    .right(px(118.))
+                    .child(menu)
+                    .with_animation(
+                        SharedString::from(format!("content-menu-{}", kind.label())),
+                        Animation::new(Duration::from_millis(120)),
+                        |el, delta| el.mt(px((1.0 - delta) * -4.0)),
+                    )
+            }))
     }
 
     fn content(&mut self, cx: &mut Context<Self>) -> Div {
@@ -7371,6 +7362,7 @@ impl NmclApp {
         };
 
         div()
+            .relative()
             .flex()
             .flex_col()
             .gap(px(8.))
@@ -7391,45 +7383,28 @@ impl NmclApp {
                             .items_center()
                             .gap(px(10.))
                             .child(
-                                div()
-                                    .relative()
-                                    .child(
-                                        div()
-                                            .id("mod-add")
-                                            .h(px(28.))
-                                            .px(px(10.))
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(5.))
-                                            .rounded_md()
-                                            .bg(rgb(theme_accent()))
-                                            .text_color(rgb(theme_on_accent()))
-                                            .text_xs()
-                                            .cursor_pointer()
-                                            .hover(|style| style.opacity(0.9))
-                                            .child(Icon::Plus.render(13., theme_on_accent()))
-                                            .child("添加模组")
-                                            .child(Icon::ChevronDown.render(11., theme_on_accent()))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.show_mod_menu = !this.show_mod_menu;
-                                                cx.notify();
-                                            })),
-                                    )
-                                    .children(menu.map(|menu| {
-                                        div()
-                                            .absolute()
-                                            .top(px(34.))
-                                            .right(px(0.))
-                                            .w(px(168.))
-                                            .child(menu)
-                                            .with_animation(
-                                                "mod-add-menu",
-                                                Animation::new(Duration::from_millis(120)),
-                                                |el, delta| {
-                                                    el.opacity(delta).mt(px((1.0 - delta) * -4.0))
-                                                },
-                                            )
-                                    })),
+                                div().relative().child(
+                                    div()
+                                        .id("mod-add")
+                                        .h(px(28.))
+                                        .px(px(10.))
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(5.))
+                                        .rounded_md()
+                                        .bg(rgb(theme_accent()))
+                                        .text_color(rgb(theme_on_accent()))
+                                        .text_xs()
+                                        .cursor_pointer()
+                                        .hover(|style| style.opacity(0.9))
+                                        .child(Icon::Plus.render(13., theme_on_accent()))
+                                        .child("添加模组")
+                                        .child(Icon::ChevronDown.render(11., theme_on_accent()))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.show_mod_menu = !this.show_mod_menu;
+                                            cx.notify();
+                                        })),
+                                ),
                             )
                             .child(
                                 div()
@@ -7478,6 +7453,18 @@ impl NmclApp {
                         "CurseForge 暂不接入（不发送 x-api-key 请求）".to_string()
                     })),
             )
+            .children(menu.map(|menu| {
+                div()
+                    .absolute()
+                    .top(px(34.))
+                    .right(px(118.))
+                    .child(menu)
+                    .with_animation(
+                        "mod-add-menu",
+                        Animation::new(Duration::from_millis(120)),
+                        |el, delta| el.mt(px((1.0 - delta) * -4.0)),
+                    )
+            }))
     }
 
     fn logs_panel(&mut self, cx: &mut Context<Self>) -> Div {
