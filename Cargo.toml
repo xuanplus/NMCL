@@ -46,6 +46,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"
 bytes = "1"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "webpki-roots", "stream", "json"] }
 futures = "0.3"
+image = { version = "0.25", default-features = false, features = ["webp", "png"] }
 
 # ---- 压缩 / 哈希 ----
 zip = { version = "9", default-features = false, features = ["deflate"] }

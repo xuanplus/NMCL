@@ -56,6 +56,12 @@ pub enum Icon {
     Globe,
     Package,
     Wrench,
+    GrassBlock,
+    Chest,
+    Diamond,
+    Fabric,
+    Forge,
+    NeoForge,
 }
 
 impl Icon {
@@ -114,6 +120,24 @@ impl Icon {
             ),
             Self::Image => icon_svg!(
                 "<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/><circle cx=\"9\" cy=\"9\" r=\"2\"/><path d=\"m21 15-4.5-4.5L5 21\"/>"
+            ),
+            Self::GrassBlock => icon_svg!(
+                "<path d=\"M12 2.8 21 7.8v8.4L12 21.2 3 16.2V7.8Z\"/><path d=\"M3 7.8 12 12.8l9-5\"/><path d=\"M12 12.8v8.4\"/><path d=\"M5 9.2 9.6 6.6\"/><path d=\"M15 14.3l3.5-2\"/><path d=\"M7.3 13.2l2.2-1.2\"/>"
+            ),
+            Self::Chest => icon_svg!(
+                "<path d=\"M4 8.5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2V19a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z\"/><path d=\"M4 11h16\"/><rect x=\"10\" y=\"10\" width=\"4\" height=\"4\" rx=\"1\"/><path d=\"M8 6.5V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v1.5\"/>"
+            ),
+            Self::Diamond => icon_svg!(
+                "<path d=\"M6 3h12l3 6-9 12L3 9Z\"/><path d=\"M3 9h18\"/><path d=\"m6 3 3 6 3 12 3-12 3-6\"/>"
+            ),
+            Self::Fabric => icon_svg!(
+                "<path d=\"M8 4h8v4H8Z\"/><path d=\"M6 8h12v12H6Z\"/><path d=\"M9 12h6\"/><path d=\"M9 15h6\"/><path d=\"M9 18h6\"/><path d=\"M8 4 6 8\"/><path d=\"M16 4l2 4\"/>"
+            ),
+            Self::Forge => icon_svg!(
+                "<path d=\"M3 9h10v3H9v3H7v3H3Z\"/><path d=\"M13 9h5a3 3 0 0 1 3 3v3h-8\"/><path d=\"M9 12h4\"/>"
+            ),
+            Self::NeoForge => icon_svg!(
+                "<path d=\"M3 10h9v3H8v3H6v3H3Z\"/><path d=\"M12 10h4a3 3 0 0 1 3 3v3h-7\"/><path d=\"M17 3v3\"/><path d=\"M15.5 4.5h3\"/>"
             ),
             Self::Sparkles => icon_svg!(
                 "<path d=\"m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9Z\"/><path d=\"M19 16v3\"/><path d=\"M17.5 17.5h3\"/>"

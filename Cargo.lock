@@ -2595,10 +2595,12 @@ dependencies = [
 name = "launcher-app"
 version = "0.1.0"
 dependencies = [
+ "image",
  "launcher-auth",
  "launcher-core",
  "launcher-java",
  "launcher-net",
+ "reqwest",
  "serde",
  "serde_json",
  "tempfile",

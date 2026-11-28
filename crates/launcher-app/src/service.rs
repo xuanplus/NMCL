@@ -1378,13 +1378,22 @@ impl AppService {
 
     /// 下载指定 Modrinth 整合包版本并创建实例。
     pub fn install_modpack_version(&self, version_id: String, group: Option<String>) {
+        self.install_modpack_version_with_icon(version_id, group, None);
+    }
+
+    pub fn install_modpack_version_with_icon(
+        &self,
+        version_id: String,
+        group: Option<String>,
+        icon_url: Option<String>,
+    ) {
         let Ok(runtime) = runtime() else {
             return;
         };
         let service = self.clone();
         runtime.spawn(async move {
             match service
-                .download_and_install_modpack(&version_id, group)
+                .download_and_install_modpack(&version_id, group, icon_url)
                 .await
             {
                 Ok((instance, _)) => {
@@ -1425,6 +1434,7 @@ impl AppService {
         &self,
         version_id: &str,
         group: Option<String>,
+        icon_url: Option<String>,
     ) -> Result<(Instance, String)> {
         let client = ModrinthClient::new(self.transport.as_ref(), "1.21.4", None);
         let version = client.version_by_id(version_id).await?;
@@ -1461,7 +1471,40 @@ impl AppService {
             return Err(AppError::Mods(format!("整合包下载失败：{detail}")));
         }
         let instance = self.apply_mrpack(&destination, group).await?;
+        if let Some(icon_url) = icon_url {
+            let _ = self.cache_source_icon(&instance, &icon_url).await;
+        }
         Ok((instance, version.version_number))
+    }
+
+    async fn cache_source_icon(&self, instance: &Instance, url: &str) -> Result<()> {
+        let response = reqwest::get(url)
+            .await
+            .map_err(|error| AppError::Mods(format!("下载整合包图标失败：{error}")))?;
+        if !response.status().is_success() {
+            return Err(AppError::Mods(format!(
+                "下载整合包图标失败：HTTP {}",
+                response.status()
+            )));
+        }
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|error| AppError::Mods(format!("读取整合包图标失败：{error}")))?;
+        if bytes.is_empty() || bytes.len() > 1024 * 1024 {
+            return Err(AppError::Mods("整合包图标大小无效".to_string()));
+        }
+        let image = image::load_from_memory(&bytes)
+            .map_err(|error| AppError::Mods(format!("解码整合包图标失败：{error}")))?
+            .to_rgba8();
+        let path = instance.root().join("icon.png");
+        image
+            .save(&path)
+            .map_err(|error| AppError::Mods(format!("写入整合包图标失败：{error}")))?;
+        let mut instance = instance.clone();
+        instance.config_mut().icon_key = "icon.png".to_string();
+        instance.save()?;
+        Ok(())
     }
 
     async fn apply_mrpack(&self, archive: &Path, group: Option<String>) -> Result<Instance> {

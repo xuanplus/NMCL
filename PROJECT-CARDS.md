@@ -1,4 +1,4 @@
-<!-- deep-ptc:project-cards v1 next=R1,F25,Q1,T12 -->
+<!-- deep-ptc:project-cards v1 next=R1,F25,Q1,T13 -->
 # Project cards
 
 > Maintained by Deep PTC in DeepSeek Harness: edit in a Deep PTC conversation, view 特点卡片 / Project cards.
@@ -34,7 +34,7 @@
 
 
 ## Phase 5 交付
-<!-- card id=tasks kind=tasks rev=11 updated=2026-11-28T16:44:19.015Z -->
+<!-- card id=tasks kind=tasks rev=12 updated=2026-11-28T16:46:03.821Z -->
 
 - **T1** [done] 在已有的 Cargo Workspace 中从零实现 Phase 1：搭建目录结构与根 Cargo.toml（membe — Phase 1 交付：虚拟 Workspace + launcher-core 六大模块（3000+ 行，42 测试全绿，clippy -D warnings / fmt / check 通过）。 (11/28)
 - **T2** [done] P2 启动链路·核心层：launcher-core 新增 version.rs（inheritsFrom 合并）、ass — P2 启动链路完成：版本合并/启动计划/并发下载/Java 探测/BMCLAPI 镜像，真实拉起 1.21.4 进主菜单；101 测试全绿。 (11/28)
@@ -47,3 +47,4 @@
 - **T9** [done] Phase 5：实现 Modrinth .mrpack 在线/本地导入与实例导出、全局设置 launcher.json、 — Phase 5 完成：在线/本地 .mrpack 导入与标准导出、launcher.json 全局设置、右键生命周期/图标/--launch；Fabulously Optimized 8.2.0 真机 Fabric 41 模组；165 测试与 fmt/clippy 全绿，commit 8891ea2 已推送。 (11/28)
 - **T10** [done] Phase 6A：将 launcher-ui 重构为 Win11 设置风格单页导航，加入完整三主题与 GPUI 动效、响 — Phase 6A 完成：Win11 单页导航/5 Tab 详情、Light/Dark/HighContrast 主题与动效、光影/资源包扫描启停与 Modrinth 下载；fmt/clippy/169 测试全绿，commit 34866a5 已推送，launcher-ui 运行中。 (11/29)
 - **T11** [done] Phase 6B：launcher-ui 视觉与交互重构 — 创建实例入口移入实例页、统一模态壳、自绘标题栏、41 枚矢量图标、Tab/页面/弹窗/列表动效、单列布局与三档窗口溢出/对齐修复；fmt/clippy 全绿，170 测试通过，提交并保持窗口运行。 (11/29)
+- **T12** [done] 继续改进 NMCL launcher-ui：创建实例入口移入游戏实例 Tab，标题栏融合，添加内容改为弹窗，统一重绘图标 — Phase 6B 完成：实例创建入口移入游戏实例页、统一添加弹窗、自绘标题栏、41 枚矢量图标、进出动效、单列布局与三档窗口对齐修复；fmt/clippy 全绿，170 测试通过，commit 79d0775 已推送，窗口运行中。 (11/29)

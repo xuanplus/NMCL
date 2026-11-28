@@ -226,10 +226,13 @@ struct NmclApp {
 
     show_packs: bool,
     modal_closing: bool,
+    hover_key: Option<String>,
+    leaving_key: Option<String>,
     show_content_add: Option<PackKind>,
     pack_query: String,
     pack_results: Vec<ModpackHit>,
     pack_selected_project: Option<String>,
+    pack_selected_version: Option<String>,
     pack_selected_title: String,
     pack_versions: Vec<ModrinthVersion>,
     pack_loading: bool,
@@ -361,10 +364,13 @@ impl NmclApp {
             content_status: None,
             show_packs: false,
             modal_closing: false,
+            hover_key: None,
+            leaving_key: None,
             show_content_add: None,
             pack_query: String::new(),
             pack_results: Vec::new(),
             pack_selected_project: None,
+            pack_selected_version: None,
             pack_selected_title: String::new(),
             pack_versions: Vec::new(),
             pack_loading: false,
@@ -719,6 +725,7 @@ impl NmclApp {
         self.pack_results.clear();
         self.pack_versions.clear();
         self.pack_selected_project = None;
+        self.pack_selected_version = None;
         self.pack_selected_title.clear();
         self.pack_loading = true;
         self.service.search_modpacks(String::new());
@@ -736,6 +743,7 @@ impl NmclApp {
 
     fn select_pack(&mut self, project_id: String, title: String, cx: &mut Context<Self>) {
         self.pack_selected_project = Some(project_id.clone());
+        self.pack_selected_version = None;
         self.pack_selected_title = title;
         self.pack_versions.clear();
         self.pack_versions_loading = true;
@@ -745,8 +753,20 @@ impl NmclApp {
 
     fn install_selected_pack_version(&mut self, version_id: String, cx: &mut Context<Self>) {
         self.pack_loading = true;
-        self.service
-            .install_modpack_version(version_id, Some("Modpacks".to_string()));
+        let icon_url = self
+            .pack_selected_project
+            .as_ref()
+            .and_then(|project_id| {
+                self.pack_results
+                    .iter()
+                    .find(|pack| &pack.project_id == project_id)
+            })
+            .and_then(|pack| pack.icon_url.clone());
+        self.service.install_modpack_version_with_icon(
+            version_id,
+            Some("Modpacks".to_string()),
+            icon_url,
+        );
         cx.notify();
     }
 
@@ -854,6 +874,40 @@ impl NmclApp {
         let game_dir = instance.minecraft_dir();
         self.local_shaders = scan_packs(&game_dir, PackKind::Shader).unwrap_or_default();
         self.local_packs = scan_packs(&game_dir, PackKind::ResourcePack).unwrap_or_default();
+    }
+
+    fn set_hover_key(&mut self, key: String, hovered: bool, cx: &mut Context<Self>) {
+        if hovered {
+            if self.hover_key.as_deref() != Some(key.as_str()) {
+                self.hover_key = Some(key.clone());
+            }
+            if self.leaving_key.as_deref() == Some(key.as_str()) {
+                self.leaving_key = None;
+            }
+            cx.notify();
+            return;
+        }
+        if self.hover_key.as_deref() != Some(key.as_str()) {
+            return;
+        }
+        self.hover_key = None;
+        self.leaving_key = Some(key.clone());
+        let entity = cx.entity().downgrade();
+        cx.spawn(async move |_this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(150))
+                .await;
+            entity
+                .update(cx, |this, cx| {
+                    if this.leaving_key.as_deref() == Some(key.as_str()) {
+                        this.leaving_key = None;
+                        cx.notify();
+                    }
+                })
+                .ok();
+        })
+        .detach();
+        cx.notify();
     }
 
     fn hide_all_modals(&mut self) {
@@ -2194,8 +2248,20 @@ impl NmclApp {
                 _ => instance.loader().display_name().to_string(),
             };
             let group = instance.config().group.clone().unwrap_or_default();
-            let icon_key = instance.config().icon_key.clone();
+            let icon_key = match instance.config().icon_key.as_str() {
+                "" | "default" => match instance.loader() {
+                    ModLoaderKind::Fabric | ModLoaderKind::Quilt => "fabric",
+                    ModLoaderKind::Forge => "forge",
+                    ModLoaderKind::NeoForge => "neoforge",
+                    _ => "grass",
+                }
+                .to_string(),
+                key => key.to_string(),
+            };
             let busy = state.is_busy();
+            let hover_key = format!("instance-{key}");
+            let hovered = self.hover_key.as_deref() == Some(hover_key.as_str());
+            let leaving = self.leaving_key.as_deref() == Some(hover_key.as_str());
 
             let launch_label = if busy { "终止" } else { "启动" };
             let launch_style = if busy {
@@ -2222,6 +2288,23 @@ impl NmclApp {
                 .shadow_sm()
                 .hover(|style| style.shadow_md().border_color(rgb(theme_accent())))
                 .cursor_pointer()
+                .relative()
+                .when(hovered || leaving, |el| {
+                    el.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .rounded(px(10.))
+                            .bg(rgb(theme_selected()))
+                            .with_animation(
+                                SharedString::from(format!("instance-hover-{hover_key}-{hovered}")),
+                                Animation::new(Duration::from_millis(150)),
+                                move |el, delta| {
+                                    el.opacity(if hovered { delta } else { 1.0 - delta })
+                                },
+                            ),
+                    )
+                })
                 .child(
                     div()
                         .flex()
@@ -2236,7 +2319,7 @@ impl NmclApp {
                                 .min_w_0()
                                 .items_center()
                                 .gap(px(8.))
-                                .child(instance_icon_badge(&icon_key))
+                                .child(instance_icon_badge(&icon_key, instance.root()))
                                 .child(
                                     div()
                                         .flex_1()
@@ -2320,6 +2403,8 @@ impl NmclApp {
 
             let context_instance = instance.clone();
             let click_instance = instance.clone();
+            let hover_entity = cx.entity().downgrade();
+            let hover_name = hover_key.clone();
             grid = grid.child(
                 card.on_mouse_down(
                     MouseButton::Right,
@@ -2327,6 +2412,11 @@ impl NmclApp {
                         this.open_context_menu(context_instance.clone(), cx);
                     }),
                 )
+                .on_hover(move |hovered, _window, app| {
+                    let _ = hover_entity.update(app, |this, cx| {
+                        this.set_hover_key(hover_name.clone(), *hovered, cx);
+                    });
+                })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.selected_id = Some(instance_key(&click_instance));
                     cx.notify();
@@ -2753,10 +2843,10 @@ impl NmclApp {
             Page::Detail => 100 + self.detail_tab.index() as u8,
             other => other as u8,
         };
-        let max_width = if self.page == Page::Instances {
-            1400.
-        } else {
-            980.
+        let max_width = match self.page {
+            Page::Instances => 1400.,
+            Page::Logs => 900.,
+            Page::Detail | Page::Accounts | Page::Settings => 760.,
         };
         div()
             .id("page-scroll")
@@ -3476,6 +3566,10 @@ impl NmclApp {
             )
     }
 
+    fn settings_separator() -> Div {
+        div().h(px(1.)).w_full().bg(rgb(theme_line())).opacity(0.75)
+    }
+
     fn settings_number_row(
         &mut self,
         label: &str,
@@ -3498,7 +3592,7 @@ impl NmclApp {
                     .child(
                         div()
                             .id(dec)
-                            .size(px(26.))
+                            .size(px(28.))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -3513,11 +3607,19 @@ impl NmclApp {
                                 cx.notify();
                             })),
                     )
-                    .child(div().text_sm().child(value))
+                    .child(
+                        div()
+                            .w(px(56.))
+                            .flex()
+                            .justify_center()
+                            .font_family(SharedString::from("Consolas"))
+                            .text_sm()
+                            .child(value),
+                    )
                     .child(
                         div()
                             .id(inc)
-                            .size(px(26.))
+                            .size(px(28.))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -3720,8 +3822,11 @@ impl NmclApp {
                                         .child(div().text_sm().child("默认下载源"))
                                         .child(source_tabs),
                                 )
+                                .child(Self::settings_separator())
                                 .child(self.settings_number_row("最大并发下载", settings.max_concurrent.to_string(), "settings-concurrent-dec", "settings-concurrent-inc", cx))
+                                .child(Self::settings_separator())
                                 .child(self.settings_number_row("下载超时（秒）", settings.timeout_secs.to_string(), "settings-timeout-dec", "settings-timeout-inc", cx))
+                                .child(Self::settings_separator())
                                 .child(self.settings_number_row("失败重试次数", settings.retries.to_string(), "settings-retries-dec", "settings-retries-inc", cx)),
                         )),
                     )
@@ -3825,8 +3930,11 @@ impl NmclApp {
                                                 })),
                                         ),
                                 )
+                                .child(Self::settings_separator())
                                 .child(self.settings_number_row("新实例最小内存（MB）", settings.min_mem_mb.to_string(), "settings-min-dec", "settings-min-inc", cx))
+                                .child(Self::settings_separator())
                                 .child(self.settings_number_row("新实例最大内存（MB）", settings.max_mem_mb.to_string(), "settings-max-dec", "settings-max-inc", cx))
+                                .child(Self::settings_separator())
                                 .child(jvm_field),
                         )),
                     )
@@ -3845,6 +3953,7 @@ impl NmclApp {
                                         .child(div().text_sm().child("主题"))
                                         .child(theme_tabs),
                                 )
+                                .child(Self::settings_separator())
                                 .child(
                                     div()
                                         .flex()
@@ -3853,6 +3962,7 @@ impl NmclApp {
                                         .child(div().text_sm().child("启动游戏后"))
                                         .child(after_tabs),
                                 )
+                                .child(Self::settings_separator())
                                 .child(
                                     div()
                                         .text_xs()
@@ -5053,6 +5163,7 @@ impl NmclApp {
         for pack in packs.iter() {
             let project_id = pack.project_id.clone();
             let title = pack.title.clone();
+            let active = self.pack_selected_project.as_deref() == Some(project_id.as_str());
             let versions = pack
                 .versions
                 .iter()
@@ -5073,7 +5184,16 @@ impl NmclApp {
                         .gap(px(10.))
                         .rounded_md()
                         .border_1()
-                        .border_color(rgb(theme_line()))
+                        .border_color(if active {
+                            rgb(theme_accent())
+                        } else {
+                            rgb(theme_line())
+                        })
+                        .bg(if active {
+                            rgb(theme_selected())
+                        } else {
+                            rgb(theme_surface())
+                        })
                         .cursor_pointer()
                         .hover(|style| style.bg(rgb(theme_control_hover())))
                         .child(
@@ -5134,38 +5254,58 @@ impl NmclApp {
                 .cloned()
                 .collect::<Vec<_>>()
                 .join(", ");
+            let selected = self.pack_selected_version.as_deref() == Some(version.id.as_str());
             let entity = entity_versions.clone();
             version_rows = version_rows.child(
                 div()
                     .id(SharedString::from(format!("pack-version-{}", version.id)))
                     .w_full()
-                    .h(px(30.))
-                    .px(px(8.))
+                    .h(px(38.))
+                    .px(px(10.))
                     .flex()
                     .items_center()
                     .justify_between()
                     .rounded_md()
-                    .bg(rgb(theme_surface_alt()))
-                    .child(div().text_xs().child(format!("{number} · MC {games}")))
+                    .border_1()
+                    .border_color(if selected {
+                        rgb(theme_accent())
+                    } else {
+                        rgb(theme_line())
+                    })
+                    .bg(if selected {
+                        rgb(theme_selected())
+                    } else {
+                        rgb(theme_surface_alt())
+                    })
+                    .cursor_pointer()
+                    .hover(|style| style.bg(rgb(theme_control_hover())))
                     .child(
                         div()
-                            .id(SharedString::from(format!("install-pack-{}", version.id)))
-                            .px(px(10.))
-                            .h(px(24.))
                             .flex()
-                            .items_center()
-                            .rounded_sm()
-                            .bg(rgb(theme_accent()))
-                            .text_color(rgb(theme_on_accent()))
-                            .text_xs()
-                            .cursor_pointer()
-                            .child("安装")
-                            .on_click(move |_, _, app| {
-                                let _ = entity.update(app, |this, cx| {
-                                    this.install_selected_pack_version(id.clone(), cx);
-                                });
-                            }),
-                    ),
+                            .flex_col()
+                            .gap(px(1.))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .child(format!("{number} · MC {games}")),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(theme_muted()))
+                                    .child(version.name.clone()),
+                            ),
+                    )
+                    .when(selected, |row| {
+                        row.child(Icon::Check.render(15., theme_accent_dark()))
+                    })
+                    .on_click(move |_, _, app| {
+                        let _ = entity.update(app, |this, cx| {
+                            this.pack_selected_version = Some(id.clone());
+                            cx.notify();
+                        });
+                    }),
             );
         }
         let selected = if self.pack_selected_title.is_empty() {
@@ -5173,6 +5313,22 @@ impl NmclApp {
         } else {
             format!("{} · 可选版本", self.pack_selected_title)
         };
+        let selected_summary = self
+            .pack_selected_version
+            .as_ref()
+            .and_then(|id| self.pack_versions.iter().find(|version| &version.id == id))
+            .map(|version| {
+                let games = version
+                    .game_versions
+                    .iter()
+                    .take(3)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("已选择 {} · MC {games}", version.version_number)
+            })
+            .unwrap_or_else(|| "尚未选择版本".to_string());
+        let can_import = self.pack_selected_version.is_some();
         modal_overlay()
             .on_mouse_down(
                 MouseButton::Left,
@@ -5266,27 +5422,95 @@ impl NmclApp {
                                     .child(version_rows),
                             )
                             .child(
-                                div().flex().justify_end().child(
-                                    div()
-                                        .id("close-packs")
-                                        .h(px(32.))
-                                        .px(px(16.))
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(6.))
-                                        .rounded_md()
-                                        .bg(rgb(theme_control()))
-                                        .border_1()
-                                        .border_color(rgb(theme_line()))
-                                        .text_sm()
-                                        .cursor_pointer()
-                                        .hover(|style| style.bg(rgb(theme_control_hover())))
-                                        .child(Icon::X.render(14., theme_text_secondary()))
-                                        .child("关闭")
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.close_all_modals(cx);
-                                        })),
-                                ),
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(12.))
+                                    .pt(px(4.))
+                                    .border_t_1()
+                                    .border_color(rgb(theme_line()))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(if can_import {
+                                                theme_accent_dark()
+                                            } else {
+                                                theme_muted()
+                                            }))
+                                            .child(selected_summary),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(8.))
+                                            .child(
+                                                div()
+                                                    .id("close-packs")
+                                                    .h(px(32.))
+                                                    .px(px(14.))
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap(px(6.))
+                                                    .rounded_md()
+                                                    .bg(rgb(theme_control()))
+                                                    .border_1()
+                                                    .border_color(rgb(theme_line()))
+                                                    .text_sm()
+                                                    .cursor_pointer()
+                                                    .hover(|style| {
+                                                        style.bg(rgb(theme_control_hover()))
+                                                    })
+                                                    .child(
+                                                        Icon::X.render(14., theme_text_secondary()),
+                                                    )
+                                                    .child("取消")
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.close_all_modals(cx);
+                                                    })),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id("import-pack")
+                                                    .h(px(32.))
+                                                    .px(px(16.))
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap(px(6.))
+                                                    .rounded_md()
+                                                    .bg(rgb(if can_import {
+                                                        theme_accent()
+                                                    } else {
+                                                        theme_control()
+                                                    }))
+                                                    .text_color(rgb(if can_import {
+                                                        theme_on_accent()
+                                                    } else {
+                                                        theme_muted()
+                                                    }))
+                                                    .text_sm()
+                                                    .cursor_pointer()
+                                                    .child(Icon::Download.render(
+                                                        14.,
+                                                        if can_import {
+                                                            theme_on_accent()
+                                                        } else {
+                                                            theme_muted()
+                                                        },
+                                                    ))
+                                                    .child("导入")
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        if let Some(version_id) =
+                                                            this.pack_selected_version.clone()
+                                                        {
+                                                            this.install_selected_pack_version(
+                                                                version_id, cx,
+                                                            );
+                                                        }
+                                                    })),
+                                            ),
+                                    ),
                             ),
                     ),
             )
@@ -7387,17 +7611,26 @@ fn path_of_kind(kind: &str) -> DetailTab {
     }
 }
 
-fn instance_icon_badge(icon_key: &str) -> AnyElement {
-    let path = PathBuf::from(icon_key);
+fn instance_icon_badge(icon_key: &str, instance_root: &Path) -> AnyElement {
+    let path = if Path::new(icon_key).is_absolute() {
+        PathBuf::from(icon_key)
+    } else {
+        instance_root.join(icon_key)
+    };
     if path.is_file() {
-        return img(path).size(px(30.)).rounded_md().into_any_element();
+        return img(path)
+            .size(px(30.))
+            .rounded_md()
+            .object_fit(gpui::ObjectFit::Contain)
+            .into_any_element();
     }
-    let (label, color) = match icon_key {
-        "chest" => ("箱", 0xb45309),
-        "diamond" => ("钻", 0x0891b2),
-        "fabric" => ("F", 0x0f9d8f),
-        "forge" => ("G", 0x7c3aed),
-        _ => ("草", 0x16a34a),
+    let (icon, color) = match icon_key {
+        "chest" => (Icon::Chest, 0xb45309),
+        "diamond" => (Icon::Diamond, 0x0891b2),
+        "fabric" => (Icon::Fabric, 0x0f9d8f),
+        "forge" => (Icon::Forge, 0x7c3aed),
+        "neoforge" => (Icon::NeoForge, 0xc2410c),
+        _ => (Icon::GrassBlock, 0x16a34a),
     };
     div()
         .size(px(30.))
@@ -7406,9 +7639,8 @@ fn instance_icon_badge(icon_key: &str) -> AnyElement {
         .flex()
         .items_center()
         .justify_center()
-        .text_sm()
         .text_color(rgb(theme_on_accent()))
-        .child(label)
+        .child(icon.render(19., theme_on_accent()))
         .into_any_element()
 }
 
