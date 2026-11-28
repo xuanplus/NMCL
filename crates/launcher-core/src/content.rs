@@ -189,12 +189,32 @@ fn parse_description(bytes: &[u8]) -> Option<String> {
     let value: serde_json::Value = serde_json::from_slice(bytes).ok()?;
     let description = value.get("pack")?.get("description")?;
     if let Some(text) = description.as_str() {
-        return Some(text.to_string());
+        return clean_description(text);
     }
     if let Some(text) = description.get("text").and_then(|text| text.as_str()) {
-        return Some(text.to_string());
+        return clean_description(text);
     }
     None
+}
+
+fn clean_description(text: &str) -> Option<String> {
+    let mut cleaned = String::with_capacity(text.len());
+    let mut skip_format = false;
+    for character in text.chars() {
+        if skip_format {
+            skip_format = false;
+            continue;
+        }
+        match character {
+            '§' => skip_format = true,
+            '■' => cleaned.push('•'),
+            '\n' | '\r' => cleaned.push(' '),
+            character if character.is_control() => {}
+            character => cleaned.push(character),
+        }
+    }
+    let cleaned = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!cleaned.is_empty()).then_some(cleaned)
 }
 
 fn extract_zip_icon(
@@ -279,6 +299,23 @@ mod tests {
             .is_some_and(|icon| icon.is_file()));
         let off = packs.iter().find(|pack| pack.name == "Off").expect("off");
         assert!(!off.enabled);
+    }
+
+    #[test]
+    fn strips_minecraft_formatting_from_description() {
+        let temp = tempfile::tempdir().expect("临时目录");
+        let directory = temp.path().join("resourcepacks");
+        std::fs::create_dir_all(&directory).expect("目录");
+        make_zip_pack(
+            &directory,
+            "Formatted.zip",
+            "§a■ 1.11.2 BASE§8\\n■ By FreshLX",
+        );
+        let packs = scan_packs(temp.path(), PackKind::ResourcePack).expect("扫描");
+        assert_eq!(
+            packs[0].description.as_deref(),
+            Some("• 1.11.2 BASE • By FreshLX")
+        );
     }
 
     #[test]

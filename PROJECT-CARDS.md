@@ -1,11 +1,11 @@
-<!-- deep-ptc:project-cards v1 next=R1,F20,Q1,T10 -->
+<!-- deep-ptc:project-cards v1 next=R1,F25,Q1,T12 -->
 # Project cards
 
 > Maintained by Deep PTC in DeepSeek Harness: edit in a Deep PTC conversation, view 特点卡片 / Project cards.
 > User-approved settings guide this project. Features and requirements are records that can be checked and corrected.
 
-## Phase 5 整合包、设置与实例生命周期
-<!-- card id=features kind=features rev=7 updated=2026-11-28T15:45:16.718Z -->
+## Phase 6A Win11 单页导航、三主题与光影/资源包管理
+<!-- card id=features kind=features rev=9 updated=2026-11-28T16:44:15.976Z -->
 
 - **F1** F1 虚拟 Cargo Workspace 根：members=crates/*、统一 [workspace.dependencies]（gpui 锁定 Zed v1.30.2 提交 610ea4b8）、release 优化配置；fmt / clippy(-D warnings) / check / test 均通过。
 - **F2** F2 launcher-core 规则引擎：allow/disallow 顺序覆盖语义，匹配 windows/osx/linux、x86/x86_64/arm/aarch64、os.version 正则与 features 开关；未知动作按 disallow 处理；Windows 系统版本经 ntdll RtlGetVersion 探测。
@@ -26,10 +26,15 @@
 - **F17** F17 Phase 4B UI：新建实例解锁 Forge/NeoForge 真实版本列表；首次启动自动安装并复用 .installed；状态栏与日志显示 [n/N] Running Processor 阶段；四类加载器实例卡与模组页本地计数。
 - **F18** F18 Phase 5 整合包生态：launcher-core 解析 .mrpack 索引、dependencies 推导四类加载器、客户端文件过滤、SHA1/SHA512 校验、overrides/client-overrides 覆盖与 MrpackIndex 往返；launcher-net Modrinth 整合包搜索/版本；launcher-app 在线下载/本地导入创建实例、生成 mmc-pack、并发下载 48 文件、记录来源清单并导出标准 .mrpack（46 模组）；真机 Fabulously Optimized 8.2.0 以 Fabric 41 模组进入主菜单。
 - **F19** F19 Phase 5 全局设置与生命周期：launcher.json 持久化下载源/并发 4–64/超时重试/全局 Java/内存/JVM/高对比度主题/启动后行为，保存后动态更新镜像与下载参数；新建实例继承默认内存、JVM 与 Java；UI 设置弹窗、整合包标签页、右键启动/编辑/文件夹/导出/复制/删除二次确认/图标、工具栏导出与 --launch <instance_id> 单实例拉起。
+- **F20** F20 Win11 设置风格单页壳：固定侧栏（账号胶囊 + 游戏实例/创建实例/账号管理/运行日志/全局设置）、顶部栏、页面切换；实例详情含「游戏实例 > 实例名」面包屑与概览/版本加载器/模组/光影/资源包 5 个分段 Tab；原新建/编辑/设置/日志弹窗改为主工作区页面。
+- **F21** F21 三套主题 Token（theme.rs）：浅色、Win11 深色（#1C1C1C 底/#272727 卡/#323232 悬浮/#3A3A3A hover）、高对比度；ThemeMode 持久化到 launcher.json，设置页即时切换；导航 Pill、按钮、卡片 hover、进度条、页面/Tab 切换使用 GPUI 帧动画。
+- **F22** F22 光影与资源包管理：launcher-core content.rs 扫描 shaderpacks/resourcepacks（zip/文件夹/.disabled、pack.mcmeta 描述、zip 图标缓存）；UI 支持启停、删除、打开目录、刷新；Modrinth project_type:shader/resourcepack + versions:<MC> 双组 facet 搜索与 SHA1 下载安装。
+- **F23** F23 Phase 6A 门禁：fmt 通过；clippy -D warnings 通过；cargo test --workspace 169 passed / 1 ignored；代码 commit 34866a5 已推送；Fabulously Optimized 资源包搜索、下载、启停、图标/描述真机验证。
+- **F24** F24 Phase 6B UI 重构：创建实例入口移入游戏实例 Tab 并用统一模态；自绘隐藏标题栏与侧栏同底色、面包屑/窗口控制；新建/整合包/光影/资源包统一模态壳（遮罩、Esc/点外部、进出淡入淡出）；41 枚统一 SVG 线性图标随 Light/Dark/HighContrast 着色；Tab 指示线、页面切换、列表行入场、按钮按压动效；900x600/1196x799/1800x1040 逐页检查溢出与控件对齐；账号/日志/设置/实例详情单列并限制最大宽度；主题点击即写入 launcher.json 持久化；资源包描述清洗 Minecraft 格式码。
 
 
 ## Phase 5 交付
-<!-- card id=tasks kind=tasks rev=9 updated=2026-11-28T15:46:13.963Z -->
+<!-- card id=tasks kind=tasks rev=11 updated=2026-11-28T16:44:19.015Z -->
 
 - **T1** [done] 在已有的 Cargo Workspace 中从零实现 Phase 1：搭建目录结构与根 Cargo.toml（membe — Phase 1 交付：虚拟 Workspace + launcher-core 六大模块（3000+ 行，42 测试全绿，clippy -D warnings / fmt / check 通过）。 (11/28)
 - **T2** [done] P2 启动链路·核心层：launcher-core 新增 version.rs（inheritsFrom 合并）、ass — P2 启动链路完成：版本合并/启动计划/并发下载/Java 探测/BMCLAPI 镜像，真实拉起 1.21.4 进主菜单；101 测试全绿。 (11/28)
@@ -40,3 +45,5 @@
 - **T7** [done] Phase 4B：实现 Forge/NeoForge 安装器与 Processor 执行引擎，补齐四类加载器，增强模组冲 — Phase 4B 完成：Forge/NeoForge 安装器与 6 个 Processor 真机跑通，JEI 安装/更新与主菜单验证，158 测试及 fmt/clippy 全绿，commit e2c3e52 已推送。 (11/28)
 - **T8** [done] T8 Phase 5：在线/本地 .mrpack 导入与标准导出、launcher.json 全局设置、实例右键生命周期与 --launch；Fabulously Optimized 8.2.0 真机启动（Fabric 41 模组）；165 项测试、fmt/clippy 全绿，代码 commit 8891ea2 已推送。
 - **T9** [done] Phase 5：实现 Modrinth .mrpack 在线/本地导入与实例导出、全局设置 launcher.json、 — Phase 5 完成：在线/本地 .mrpack 导入与标准导出、launcher.json 全局设置、右键生命周期/图标/--launch；Fabulously Optimized 8.2.0 真机 Fabric 41 模组；165 测试与 fmt/clippy 全绿，commit 8891ea2 已推送。 (11/28)
+- **T10** [done] Phase 6A：将 launcher-ui 重构为 Win11 设置风格单页导航，加入完整三主题与 GPUI 动效、响 — Phase 6A 完成：Win11 单页导航/5 Tab 详情、Light/Dark/HighContrast 主题与动效、光影/资源包扫描启停与 Modrinth 下载；fmt/clippy/169 测试全绿，commit 34866a5 已推送，launcher-ui 运行中。 (11/29)
+- **T11** [done] Phase 6B：launcher-ui 视觉与交互重构 — 创建实例入口移入实例页、统一模态壳、自绘标题栏、41 枚矢量图标、Tab/页面/弹窗/列表动效、单列布局与三档窗口溢出/对齐修复；fmt/clippy 全绿，170 测试通过，提交并保持窗口运行。 (11/29)
