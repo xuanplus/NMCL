@@ -229,6 +229,9 @@ struct NmclApp {
     hover_key: Option<String>,
     leaving_key: Option<String>,
     show_content_add: Option<PackKind>,
+    show_content_menu: Option<PackKind>,
+    show_mod_menu: bool,
+    show_mod_search: bool,
     pack_query: String,
     pack_results: Vec<ModpackHit>,
     pack_selected_project: Option<String>,
@@ -367,6 +370,9 @@ impl NmclApp {
             hover_key: None,
             leaving_key: None,
             show_content_add: None,
+            show_content_menu: None,
+            show_mod_menu: false,
+            show_mod_search: false,
             pack_query: String::new(),
             pack_results: Vec::new(),
             pack_selected_project: None,
@@ -920,6 +926,9 @@ impl NmclApp {
         self.show_context = false;
         self.show_delete_confirm = false;
         self.show_content_add = None;
+        self.show_content_menu = None;
+        self.show_mod_menu = false;
+        self.show_mod_search = false;
         self.active_field = None;
     }
 
@@ -1078,6 +1087,187 @@ impl NmclApp {
             }
         }
         cx.notify();
+    }
+
+    fn import_local_content(
+        &mut self,
+        kind: PackKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(instance) = self.current_edit_instance() else {
+            self.status = "请先选择一个实例".to_string();
+            cx.notify();
+            return;
+        };
+        self.show_content_menu = None;
+        let target = instance.minecraft_dir().join(kind.directory());
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: true,
+            multiple: true,
+            prompt: Some(format!("选择{}文件或文件夹", kind.label()).into()),
+        });
+        let entity = cx.entity().downgrade();
+        window
+            .spawn(cx, async move |cx| {
+                if let Ok(Ok(Some(paths))) = receiver.await {
+                    entity.update(cx, |this, cx| {
+                        let (ok, failed) = copy_content_files(&paths, &target);
+                        this.refresh_content();
+                        this.status = if failed == 0 {
+                            format!("已导入 {ok} 个{}", kind.label())
+                        } else {
+                            format!("已导入 {ok} 个{}，{failed} 个未能导入", kind.label())
+                        };
+                        cx.notify();
+                    })?;
+                }
+                Ok::<(), anyhow::Error>(())
+            })
+            .detach();
+        cx.notify();
+    }
+
+    fn import_local_mods(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(instance) = self.current_edit_instance() else {
+            self.status = "请先选择一个实例".to_string();
+            cx.notify();
+            return;
+        };
+        self.show_mod_menu = false;
+        let target = instance.minecraft_dir().join("mods");
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("选择模组 .jar 文件".into()),
+        });
+        let entity = cx.entity().downgrade();
+        window
+            .spawn(cx, async move |cx| {
+                if let Ok(Ok(Some(paths))) = receiver.await {
+                    entity.update(cx, |this, cx| {
+                        let (ok, failed) = copy_mod_files(&paths, &target);
+                        this.reload_local_mods();
+                        this.status = if failed == 0 {
+                            format!("已导入 {ok} 个模组")
+                        } else {
+                            format!("已导入 {ok} 个模组，{failed} 个未能导入")
+                        };
+                        cx.notify();
+                    })?;
+                }
+                Ok::<(), anyhow::Error>(())
+            })
+            .detach();
+        cx.notify();
+    }
+
+    fn content_add_menu(&mut self, kind: PackKind, cx: &mut Context<Self>) -> Div {
+        div()
+            .w(px(168.))
+            .p(px(4.))
+            .flex()
+            .flex_col()
+            .rounded_md()
+            .bg(rgb(theme_surface()))
+            .border_1()
+            .border_color(rgb(theme_line()))
+            .shadow_lg()
+            .child(
+                div()
+                    .id(SharedString::from(format!(
+                        "menu-download-{}",
+                        kind.label()
+                    )))
+                    .h(px(32.))
+                    .px(px(10.))
+                    .flex()
+                    .items_center()
+                    .gap(px(7.))
+                    .rounded_sm()
+                    .text_sm()
+                    .cursor_pointer()
+                    .hover(|style| style.bg(rgb(theme_control_hover())))
+                    .child(Icon::Download.render(14., theme_text_secondary()))
+                    .child("下载新的")
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.show_content_menu = None;
+                        this.open_content_add(kind, window, cx);
+                    })),
+            )
+            .child(
+                div()
+                    .id(SharedString::from(format!("menu-import-{}", kind.label())))
+                    .h(px(32.))
+                    .px(px(10.))
+                    .flex()
+                    .items_center()
+                    .gap(px(7.))
+                    .rounded_sm()
+                    .text_sm()
+                    .cursor_pointer()
+                    .hover(|style| style.bg(rgb(theme_control_hover())))
+                    .child(Icon::Folder.render(14., theme_text_secondary()))
+                    .child("从本地导入")
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.import_local_content(kind, window, cx);
+                    })),
+            )
+    }
+
+    fn mod_add_menu(&mut self, cx: &mut Context<Self>) -> Div {
+        div()
+            .w(px(168.))
+            .p(px(4.))
+            .flex()
+            .flex_col()
+            .rounded_md()
+            .bg(rgb(theme_surface()))
+            .border_1()
+            .border_color(rgb(theme_line()))
+            .shadow_lg()
+            .child(
+                div()
+                    .id("menu-download-mod")
+                    .h(px(32.))
+                    .px(px(10.))
+                    .flex()
+                    .items_center()
+                    .gap(px(7.))
+                    .rounded_sm()
+                    .text_sm()
+                    .cursor_pointer()
+                    .hover(|style| style.bg(rgb(theme_control_hover())))
+                    .child(Icon::Download.render(14., theme_text_secondary()))
+                    .child("下载新的")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.show_mod_menu = false;
+                        this.show_mod_search = true;
+                        this.active_field = Some(TextField::ModQuery);
+                        window.focus(&this.text_focus, cx);
+                        cx.notify();
+                    })),
+            )
+            .child(
+                div()
+                    .id("menu-import-mod")
+                    .h(px(32.))
+                    .px(px(10.))
+                    .flex()
+                    .items_center()
+                    .gap(px(7.))
+                    .rounded_sm()
+                    .text_sm()
+                    .cursor_pointer()
+                    .hover(|style| style.bg(rgb(theme_control_hover())))
+                    .child(Icon::Folder.render(14., theme_text_secondary()))
+                    .child("从本地导入")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.import_local_mods(window, cx);
+                    })),
+            )
     }
 
     fn run_content_search(&mut self, kind: PackKind, cx: &mut Context<Self>) {
@@ -4503,6 +4693,11 @@ impl NmclApp {
             self.local_packs.clone()
         };
         let entity = cx.entity().downgrade();
+        let menu = if self.show_content_menu == Some(kind) {
+            Some(self.content_add_menu(kind, cx))
+        } else {
+            None
+        };
         let mut rows = div().flex().flex_col().gap(px(6.));
         for pack in &local {
             let path = pack.path.clone();
@@ -4716,7 +4911,7 @@ impl NmclApp {
                     .text_xs()
                     .text_color(rgb(theme_muted()))
                     .child(format!(
-                        "{} 目录为空，点击「添加{}」从 Modrinth 安装",
+                        "{} 目录为空，点击「添加{}」下载或从本地导入",
                         kind.directory(),
                         kind.label()
                     )),
@@ -4754,6 +4949,38 @@ impl NmclApp {
                         div()
                             .flex()
                             .gap(px(8.))
+                            .child(
+                                div()
+                                    .relative()
+                                    .child(
+                                        div()
+                                            .id("content-add")
+                                            .h(px(28.))
+                                            .px(px(10.))
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(5.))
+                                            .rounded_md()
+                                            .bg(rgb(theme_accent()))
+                                            .text_color(rgb(theme_on_accent()))
+                                            .text_xs()
+                                            .cursor_pointer()
+                                            .hover(|style| style.opacity(0.9))
+                                            .child(Icon::Plus.render(13., theme_on_accent()))
+                                            .child(format!("添加{}", kind.label()))
+                                            .child(Icon::ChevronDown.render(11., theme_on_accent()))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.show_content_menu =
+                                                    if this.show_content_menu == Some(kind) {
+                                                        None
+                                                    } else {
+                                                        Some(kind)
+                                                    };
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .children(menu),
+                            )
                             .child(
                                 div()
                                     .id("content-refresh")
@@ -4797,60 +5024,6 @@ impl NmclApp {
                     .max_h(px(280.))
                     .overflow_y_scroll()
                     .child(rows),
-            )
-            .child(
-                div()
-                    .p(px(14.))
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(10.))
-                    .rounded_lg()
-                    .bg(rgb(theme_surface_alt()))
-                    .border_1()
-                    .border_color(rgb(theme_line()))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .child(format!("添加{}", kind.label())),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(rgb(theme_muted()))
-                                    .child(format!(
-                                        "按当前实例 MC 版本筛选 Modrinth {}",
-                                        kind.label()
-                                    )),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id("content-add")
-                            .h(px(34.))
-                            .px(px(14.))
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .rounded_md()
-                            .bg(rgb(theme_accent()))
-                            .text_color(rgb(theme_on_accent()))
-                            .text_sm()
-                            .cursor_pointer()
-                            .hover(|style| style.opacity(0.9))
-                            .child(Icon::Plus.render(15., theme_on_accent()))
-                            .child(format!("添加{}", kind.label()))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.open_content_add(kind, window, cx);
-                            })),
-                    ),
             )
     }
 
@@ -6677,7 +6850,7 @@ impl NmclApp {
             )
     }
 
-    fn mods_panel(&mut self, cx: &mut Context<Self>) -> Div {
+    fn mod_search_modal(&mut self, cx: &mut Context<Self>) -> Div {
         let instance = self.current_edit_instance();
         let is_modded = instance
             .as_ref()
@@ -6687,6 +6860,182 @@ impl NmclApp {
             .as_ref()
             .map(|instance| instance.loader().display_name().to_string())
             .unwrap_or_else(|| "未知".to_string());
+        if !is_modded {
+            return self.modal_shell(
+                640.,
+                "添加模组",
+                "原版实例不能从 Modrinth 安装模组",
+                div()
+                    .p(px(12.))
+                    .rounded_lg()
+                    .bg(rgb(theme_warning_bg()))
+                    .text_sm()
+                    .text_color(rgb(theme_warning_text()))
+                    .child("请先创建一个 Fabric、Quilt、Forge 或 NeoForge 实例，或使用「从本地导入」添加 jar。"),
+                cx,
+            );
+        }
+        let query = self.mod_search_query.clone();
+        let search_field = self.text_field(
+            "Modrinth 搜索",
+            TextField::ModQuery,
+            "例如 Sodium / Fabric API",
+            &query,
+            cx,
+        );
+        let results = self.mod_search_results.clone();
+        let entity = cx.entity().downgrade();
+        let mut list = div().flex().flex_col();
+        if results.is_empty() {
+            list = list.child(
+                div()
+                    .h(px(120.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_sm()
+                    .text_color(rgb(theme_muted()))
+                    .child(if self.mod_search_loading {
+                        "正在搜索 Modrinth…"
+                    } else {
+                        "输入关键词后搜索，结果会按当前实例版本与加载器过滤"
+                    }),
+            );
+        }
+        for hit in results {
+            let project_id = hit.project_id.clone();
+            let entity = entity.clone();
+            let description = if hit.description.is_empty() {
+                format!("下载 {}", hit.downloads)
+            } else {
+                hit.description.clone()
+            };
+            list = list.child(
+                div()
+                    .px(px(10.))
+                    .py(px(8.))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .border_b_1()
+                    .border_color(rgb(theme_line_soft()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .child(hit.title.clone()),
+                            )
+                            .child(faded_description(description)),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::from(format!(
+                                "modal-install-mod-{}",
+                                hit.project_id
+                            )))
+                            .px(px(10.))
+                            .h(px(28.))
+                            .flex()
+                            .items_center()
+                            .rounded_md()
+                            .bg(rgb(theme_accent()))
+                            .text_color(rgb(theme_on_accent()))
+                            .text_xs()
+                            .cursor_pointer()
+                            .child("安装")
+                            .on_click(move |_, _, app| {
+                                let _ = entity.update(app, |this, cx| {
+                                    this.install_mod(&project_id, cx);
+                                });
+                            }),
+                    ),
+            );
+        }
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(
+                div()
+                    .flex()
+                    .items_end()
+                    .gap(px(8.))
+                    .child(div().flex_1().child(search_field))
+                    .child(
+                        div()
+                            .id("modal-mod-search")
+                            .h(px(34.))
+                            .px(px(14.))
+                            .flex()
+                            .items_center()
+                            .rounded_md()
+                            .bg(rgb(theme_accent()))
+                            .text_color(rgb(theme_on_accent()))
+                            .text_sm()
+                            .cursor_pointer()
+                            .child(if self.mod_search_loading {
+                                "搜索中…"
+                            } else {
+                                "搜索"
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| this.run_mod_search(cx))),
+                    ),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(theme_muted()))
+                    .child(format!("自动限定当前 MC 版本与 {} 加载器", loader_label)),
+            )
+            .child(
+                div()
+                    .id("mod-search-results")
+                    .max_h(px(340.))
+                    .overflow_y_scroll()
+                    .child(list),
+            )
+            .child(
+                div()
+                    .min_h(px(18.))
+                    .text_xs()
+                    .text_color(rgb(theme_muted()))
+                    .child(
+                        self.mod_install_status
+                            .clone()
+                            .unwrap_or_else(|| "安装结果会显示在实例列表中".to_string()),
+                    ),
+            );
+        self.modal_shell(
+            700.,
+            "添加模组",
+            "从 Modrinth 搜索并安装，依赖会自动补齐",
+            body,
+            cx,
+        )
+    }
+
+    fn mods_panel(&mut self, cx: &mut Context<Self>) -> Div {
+        let instance = self.current_edit_instance();
+        let _is_modded = instance
+            .as_ref()
+            .map(|instance| instance.loader().is_modded())
+            .unwrap_or(false);
+        let loader_label = instance
+            .as_ref()
+            .map(|instance| instance.loader().display_name().to_string())
+            .unwrap_or_else(|| "未知".to_string());
+        let menu = if self.show_mod_menu {
+            Some(self.mod_add_menu(cx))
+        } else {
+            None
+        };
 
         let local_mods = Rc::new(self.local_mods.clone());
         let local_count = local_mods.len();
@@ -6706,7 +7055,7 @@ impl NmclApp {
                 .justify_center()
                 .text_xs()
                 .text_color(rgb(theme_muted()))
-                .child("mods 目录为空；可从下方 Modrinth 搜索安装")
+                .child("mods 目录为空；点击「添加模组」下载或从本地导入")
                 .into_any_element()
         } else {
             let rows = local_mods.clone();
@@ -6825,17 +7174,13 @@ impl NmclApp {
                                                         )
                                                         .child(badge),
                                                 )
-                                                .child(
-                                                    div()
-                                                        .text_xs()
-                                                        .text_color(rgb(theme_muted()))
-                                                        .overflow_hidden()
-                                                        .child(if item.description.is_empty() {
-                                                            item.file_name.clone()
-                                                        } else {
-                                                            item.description.clone()
-                                                        }),
-                                                ),
+                                                .child(faded_description(
+                                                    if item.description.is_empty() {
+                                                        item.file_name.clone()
+                                                    } else {
+                                                        item.description.clone()
+                                                    },
+                                                )),
                                         )
                                         .children(update_button)
                                         .child(
@@ -6896,7 +7241,7 @@ impl NmclApp {
         };
 
         let query = self.mod_search_query.clone();
-        let search_field = self.text_field(
+        let _search_field = self.text_field(
             "Modrinth 搜索",
             TextField::ModQuery,
             "例如 Sodium / Fabric API",
@@ -6907,7 +7252,7 @@ impl NmclApp {
         let results = Rc::new(self.mod_search_results.clone());
         let result_count = results.len();
         let entity_results = cx.entity().downgrade();
-        let results_panel = if result_count == 0 {
+        let _results_panel = if result_count == 0 {
             div()
                 .h(px(150.))
                 .flex()
@@ -7026,16 +7371,40 @@ impl NmclApp {
                         div()
                             .text_xs()
                             .text_color(rgb(theme_muted()))
-                            .child(format!(
-                                "本地模组 · {} 个 · {}",
-                                local_count, loader_label
-                            )),
+                            .child(format!("本地模组 · {} 个 · {}", local_count, loader_label)),
                     )
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap(px(10.))
+                            .child(
+                                div()
+                                    .relative()
+                                    .child(
+                                        div()
+                                            .id("mod-add")
+                                            .h(px(28.))
+                                            .px(px(10.))
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(5.))
+                                            .rounded_md()
+                                            .bg(rgb(theme_accent()))
+                                            .text_color(rgb(theme_on_accent()))
+                                            .text_xs()
+                                            .cursor_pointer()
+                                            .hover(|style| style.opacity(0.9))
+                                            .child(Icon::Plus.render(13., theme_on_accent()))
+                                            .child("添加模组")
+                                            .child(Icon::ChevronDown.render(11., theme_on_accent()))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.show_mod_menu = !this.show_mod_menu;
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .children(menu),
+                            )
                             .child(
                                 div()
                                     .id("check-mod-updates")
@@ -7076,65 +7445,12 @@ impl NmclApp {
             })
             .child(
                 div()
-                    .text_xs()
-                    .text_color(rgb(theme_muted()))
-                    .child(format!(
-                        "Modrinth 搜索（自动限定当前 MC 版本与 {} 加载器）",
-                        loader_label
-                    )),
-            )
-            .when(is_modded, |panel| {
-                panel
-                    .child(
-                        div()
-                            .flex()
-                            .items_end()
-                            .gap(px(8.))
-                            .child(div().flex_1().child(search_field))
-                            .child(
-                                div()
-                                    .id("run-modrinth-search")
-                                    .px(px(14.))
-                                    .h(px(34.))
-                                    .flex()
-                                    .items_center()
-                                    .rounded_md()
-                                    .bg(rgb(theme_accent()))
-                                    .text_color(rgb(theme_on_accent()))
-                                    .text_sm()
-                                    .cursor_pointer()
-                                    .child(if search_loading { "搜索中…" } else { "搜索" })
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.run_mod_search(cx);
-                                    })),
-                            ),
-                    )
-                    .child(results_panel)
-            })
-            .when(!is_modded, |panel| {
-                panel.child(
-                    div()
-                        .px(px(10.))
-                        .py(px(8.))
-                        .rounded_md()
-                        .bg(rgb(theme_warning_bg()))
-                        .border_1()
-                        .border_color(rgb(theme_warning_border()))
-                        .text_xs()
-                        .text_color(rgb(theme_warning_text()))
-                        .child("原版实例不能安装 Modrinth 模组；请先在新建实例时选择 Fabric 或 Quilt。本地 mods 仍可扫描、启停与删除。"),
-                )
-            })
-            .child(
-                div()
                     .min_h(px(18.))
                     .text_xs()
                     .text_color(rgb(theme_muted()))
-                    .child(
-                        self.mod_install_status
-                            .clone()
-                            .unwrap_or_else(|| "CurseForge 暂不接入（不发送 x-api-key 请求）".to_string()),
-                    ),
+                    .child(self.mod_install_status.clone().unwrap_or_else(|| {
+                        "CurseForge 暂不接入（不发送 x-api-key 请求）".to_string()
+                    })),
             )
     }
 
@@ -7500,6 +7816,19 @@ impl Render for NmclApp {
                     ),
             );
         }
+        if self.show_mod_search {
+            root = root.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .child(self.mod_search_modal(cx))
+                    .with_animation(
+                        SharedString::from(format!("modal-mod-{closing}")),
+                        Animation::new(Duration::from_millis(180)),
+                        move |el, delta| el.opacity(if closing { 1.0 - delta } else { delta }),
+                    ),
+            );
+        }
         root
     }
 }
@@ -7543,6 +7872,110 @@ fn instance_icon_badge(icon_key: &str, instance_root: &Path) -> AnyElement {
         .text_color(rgb(theme_on_accent()))
         .child(icon.render(19., theme_on_accent()))
         .into_any_element()
+}
+
+fn copy_content_files(paths: &[PathBuf], target: &Path) -> (usize, usize) {
+    if std::fs::create_dir_all(target).is_err() {
+        return (0, paths.len());
+    }
+    let mut ok = 0;
+    let mut failed = 0;
+    for path in paths {
+        let Some(name) = path.file_name() else {
+            failed += 1;
+            continue;
+        };
+        let valid = if path.is_dir() {
+            true
+        } else {
+            path.extension()
+                .and_then(|ext| ext.to_str())
+                .map(|ext| ext.eq_ignore_ascii_case("zip"))
+                .unwrap_or(false)
+        };
+        let destination = target.join(name);
+        if !valid || destination.exists() {
+            failed += 1;
+            continue;
+        }
+        let copied = if path.is_dir() {
+            copy_dir_recursive(path, &destination).is_ok()
+        } else {
+            std::fs::copy(path, &destination).is_ok()
+        };
+        if copied {
+            ok += 1;
+        } else {
+            failed += 1;
+        }
+    }
+    (ok, failed)
+}
+
+fn copy_mod_files(paths: &[PathBuf], target: &Path) -> (usize, usize) {
+    if std::fs::create_dir_all(target).is_err() {
+        return (0, paths.len());
+    }
+    let mut ok = 0;
+    let mut failed = 0;
+    for path in paths {
+        let valid = path.is_file()
+            && path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .map(|ext| ext.eq_ignore_ascii_case("jar"))
+                .unwrap_or(false);
+        let Some(name) = path.file_name() else {
+            failed += 1;
+            continue;
+        };
+        let destination = target.join(name);
+        if !valid || destination.exists() || std::fs::copy(path, &destination).is_err() {
+            failed += 1;
+        } else {
+            ok += 1;
+        }
+    }
+    (ok, failed)
+}
+
+fn copy_dir_recursive(source: &Path, target: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(target)?;
+    for entry in std::fs::read_dir(source)? {
+        let entry = entry?;
+        let destination = target.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir_recursive(&entry.path(), &destination)?;
+        } else {
+            std::fs::copy(entry.path(), destination)?;
+        }
+    }
+    Ok(())
+}
+
+fn faded_description(text: String) -> Div {
+    let long = text.chars().count() > 30;
+    div()
+        .relative()
+        .w_full()
+        .h(px(16.))
+        .overflow_hidden()
+        .child(
+            div()
+                .text_xs()
+                .text_color(rgb(theme_muted()))
+                .truncate()
+                .child(text),
+        )
+        .when(long, |line| {
+            line.child(div().absolute().top_0().right_0().h(px(16.)).w(px(44.)).bg(
+                gpui::linear_gradient(
+                    90.,
+                    gpui::linear_color_stop(rgb(theme_surface()).opacity(0.0), 0.0),
+                    gpui::linear_color_stop(rgb(theme_surface()), 1.0),
+                ),
+            ))
+        })
 }
 
 fn modal_overlay() -> Div {
@@ -7784,4 +8217,44 @@ fn run() {
 
 fn main() {
     run();
+}
+
+#[cfg(test)]
+mod import_tests {
+    use super::*;
+
+    fn sample_root(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("nmcl-{name}-{}", std::process::id()))
+    }
+
+    #[test]
+    fn imports_pack_zips_and_rejects_other_files() {
+        let root = sample_root("pack-import");
+        let source = root.join("source");
+        let target = root.join("target");
+        std::fs::create_dir_all(&source).unwrap();
+        let zip = source.join("demo.zip");
+        let text = source.join("readme.txt");
+        std::fs::write(&zip, b"zip").unwrap();
+        std::fs::write(&text, b"text").unwrap();
+        let (ok, failed) = copy_content_files(&[zip, text], &target);
+        assert_eq!((ok, failed), (1, 1));
+        assert!(target.join("demo.zip").is_file());
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn imports_mod_jars_and_skips_duplicates() {
+        let root = sample_root("mod-import");
+        let source = root.join("source");
+        let target = root.join("target");
+        std::fs::create_dir_all(&source).unwrap();
+        let jar = source.join("demo.jar");
+        std::fs::write(&jar, b"jar").unwrap();
+        let (ok, failed) = copy_mod_files(std::slice::from_ref(&jar), &target);
+        assert_eq!((ok, failed), (1, 0));
+        let (ok, failed) = copy_mod_files(std::slice::from_ref(&jar), &target);
+        assert_eq!((ok, failed), (0, 1));
+        std::fs::remove_dir_all(root).ok();
+    }
 }
