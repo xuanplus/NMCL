@@ -2230,7 +2230,13 @@ impl NmclApp {
                 .child(div().text_sm().child("切换左侧「全部实例」查看全部"));
         }
 
-        let mut grid = div().flex().flex_wrap().gap(px(12.));
+        let mut grid = div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .w_full()
+            .max_w(px(900.))
+            .mx_auto();
         let instances = filtered;
         for (index, instance) in instances.iter().enumerate() {
             let key = instance_key(instance);
@@ -2272,11 +2278,13 @@ impl NmclApp {
 
             let card = div()
                 .id(SharedString::from(format!("instance-{index}")))
-                .w(px(262.))
-                .p(px(14.))
+                .w_full()
+                .px(px(16.))
+                .py(px(12.))
                 .flex()
-                .flex_col()
-                .gap(px(10.))
+                .flex_row()
+                .items_center()
+                .gap(px(14.))
                 .rounded(px(10.))
                 .bg(rgb(theme_surface()))
                 .border_1()
@@ -2307,11 +2315,12 @@ impl NmclApp {
                 })
                 .child(
                     div()
+                        .flex_1()
+                        .min_w_0()
                         .flex()
                         .items_center()
                         .justify_between()
                         .gap(px(8.))
-                        .min_w_0()
                         .child(
                             div()
                                 .flex()
@@ -2878,16 +2887,17 @@ impl NmclApp {
                     .font_weight(gpui::FontWeight::BOLD)
                     .child(title.to_string()),
             )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(rgb(theme_muted()))
-                    .child(subtitle),
-            )
+            .when(!subtitle.is_empty(), |header| {
+                header.child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(theme_muted()))
+                        .child(subtitle),
+                )
+            })
     }
 
     fn instances_page(&mut self, cx: &mut Context<Self>) -> Div {
-        let count = self.filtered_instances().len();
         div()
             .flex()
             .flex_col()
@@ -2899,14 +2909,7 @@ impl NmclApp {
                     .items_end()
                     .justify_between()
                     .gap(px(12.))
-                    .child(self.page_header(
-                        "游戏实例",
-                        format!(
-                            "{} 个实例 · 共 {} 个 · 离线账号模式",
-                            count,
-                            self.instances.len()
-                        ),
-                    ))
+                    .child(self.page_header("游戏实例", String::new()))
                     .child(
                         div()
                             .flex()
@@ -3564,6 +3567,10 @@ impl NmclApp {
                             ),
                     ),
             )
+    }
+
+    fn context_separator() -> Div {
+        div().h(px(1.)).w_full().my(px(4.)).bg(rgb(theme_line()))
     }
 
     fn settings_separator() -> Div {
@@ -4954,7 +4961,11 @@ impl NmclApp {
             .border_color(rgb(theme_line()))
             .text_xs()
             .text_color(rgb(theme_muted()))
-            .child(div().flex_1().child(self.status.clone()))
+            .child(
+                div()
+                    .flex_1()
+                    .child(format!("已安装 {} 个实例", self.instances.len())),
+            )
             .child(
                 div()
                     .w(px(220.))
@@ -5247,20 +5258,13 @@ impl NmclApp {
         for version in versions.iter().take(12) {
             let id = version.id.clone();
             let number = version.version_number.clone();
-            let games = version
-                .game_versions
-                .iter()
-                .take(4)
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(", ");
             let selected = self.pack_selected_version.as_deref() == Some(version.id.as_str());
             let entity = entity_versions.clone();
             version_rows = version_rows.child(
                 div()
                     .id(SharedString::from(format!("pack-version-{}", version.id)))
                     .w_full()
-                    .h(px(38.))
+                    .h(px(34.))
                     .px(px(10.))
                     .flex()
                     .items_center()
@@ -5281,21 +5285,9 @@ impl NmclApp {
                     .hover(|style| style.bg(rgb(theme_control_hover())))
                     .child(
                         div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(1.))
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .child(format!("{number} · MC {games}")),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(rgb(theme_muted()))
-                                    .child(version.name.clone()),
-                            ),
+                            .text_sm()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(number.clone()),
                     )
                     .when(selected, |row| {
                         row.child(Icon::Check.render(15., theme_accent_dark()))
@@ -5894,6 +5886,7 @@ impl NmclApp {
                             this.open_edit(window, cx);
                         },
                     )))
+                    .child(Self::context_separator())
                     .child(action("ctx-folder", "打开文件夹").on_click(cx.listener(
                         |this, _, _, cx| {
                             this.show_context = false;
@@ -5906,6 +5899,7 @@ impl NmclApp {
                             this.export_selected(window, cx);
                         },
                     )))
+                    .child(Self::context_separator())
                     .child(
                         action("ctx-clone", "复制实例（Clone）").on_click(cx.listener(
                             |this, _, _, cx| {
@@ -5920,9 +5914,10 @@ impl NmclApp {
                             cx.notify();
                         },
                     )))
+                    .child(Self::context_separator())
                     .child(
                         div()
-                            .mt(px(6.))
+                            .mt(px(2.))
                             .text_xs()
                             .text_color(rgb(theme_muted()))
                             .child("自定义图标"),
