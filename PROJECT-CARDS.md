@@ -1,11 +1,11 @@
-<!-- deep-ptc:project-cards v1 next=R1,F25,Q1,T13 -->
+<!-- deep-ptc:project-cards v1 next=R1,F26,Q1,T13 -->
 # Project cards
 
 > Maintained by Deep PTC in DeepSeek Harness: edit in a Deep PTC conversation, view 特点卡片 / Project cards.
 > User-approved settings guide this project. Features and requirements are records that can be checked and corrected.
 
 ## Phase 6A Win11 单页导航、三主题与光影/资源包管理
-<!-- card id=features kind=features rev=9 updated=2026-11-28T16:44:15.976Z -->
+<!-- card id=features kind=features rev=10 updated=2026-11-28T17:02:53.490Z -->
 
 - **F1** F1 虚拟 Cargo Workspace 根：members=crates/*、统一 [workspace.dependencies]（gpui 锁定 Zed v1.30.2 提交 610ea4b8）、release 优化配置；fmt / clippy(-D warnings) / check / test 均通过。
 - **F2** F2 launcher-core 规则引擎：allow/disallow 顺序覆盖语义，匹配 windows/osx/linux、x86/x86_64/arm/aarch64、os.version 正则与 features 开关；未知动作按 disallow 处理；Windows 系统版本经 ntdll RtlGetVersion 探测。
@@ -31,6 +31,7 @@
 - **F22** F22 光影与资源包管理：launcher-core content.rs 扫描 shaderpacks/resourcepacks（zip/文件夹/.disabled、pack.mcmeta 描述、zip 图标缓存）；UI 支持启停、删除、打开目录、刷新；Modrinth project_type:shader/resourcepack + versions:<MC> 双组 facet 搜索与 SHA1 下载安装。
 - **F23** F23 Phase 6A 门禁：fmt 通过；clippy -D warnings 通过；cargo test --workspace 169 passed / 1 ignored；代码 commit 34866a5 已推送；Fabulously Optimized 资源包搜索、下载、启停、图标/描述真机验证。
 - **F24** F24 Phase 6B UI 重构：创建实例入口移入游戏实例 Tab 并用统一模态；自绘隐藏标题栏与侧栏同底色、面包屑/窗口控制；新建/整合包/光影/资源包统一模态壳（遮罩、Esc/点外部、进出淡入淡出）；41 枚统一 SVG 线性图标随 Light/Dark/HighContrast 着色；Tab 指示线、页面切换、列表行入场、按钮按压动效；900x600/1196x799/1800x1040 逐页检查溢出与控件对齐；账号/日志/设置/实例详情单列并限制最大宽度；主题点击即写入 launcher.json 持久化；资源包描述清洗 Minecraft 格式码。
+- **F25** F25 Phase 6B.1 视觉打磨：非实例 Tab 共用 760/900 最大宽度并水平居中；实例图标改为草方块/箱子/钻石/Fabric/Forge/NeoForge 矢量图形，默认图标按加载器区分；下载整合包抓取来源图标并转 PNG 缓存；实例卡片 hover 150ms 淡入淡出；整合包版本行复用选中态并在底部固定导入条；设置卡片条目分隔、数值控件固定列宽。
 
 
 ## Phase 5 交付
