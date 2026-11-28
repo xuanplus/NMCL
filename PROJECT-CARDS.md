@@ -1,4 +1,4 @@
-<!-- deep-ptc:project-cards v1 next=R1,F20,Q1,T9 -->
+<!-- deep-ptc:project-cards v1 next=R1,F20,Q1,T10 -->
 # Project cards
 
 > Maintained by Deep PTC in DeepSeek Harness: edit in a Deep PTC conversation, view 特点卡片 / Project cards.
@@ -29,7 +29,7 @@
 
 
 ## Phase 5 交付
-<!-- card id=tasks kind=tasks rev=8 updated=2026-11-28T15:45:16.747Z -->
+<!-- card id=tasks kind=tasks rev=9 updated=2026-11-28T15:46:13.963Z -->
 
 - **T1** [done] 在已有的 Cargo Workspace 中从零实现 Phase 1：搭建目录结构与根 Cargo.toml（membe — Phase 1 交付：虚拟 Workspace + launcher-core 六大模块（3000+ 行，42 测试全绿，clippy -D warnings / fmt / check 通过）。 (11/28)
 - **T2** [done] P2 启动链路·核心层：launcher-core 新增 version.rs（inheritsFrom 合并）、ass — P2 启动链路完成：版本合并/启动计划/并发下载/Java 探测/BMCLAPI 镜像，真实拉起 1.21.4 进主菜单；101 测试全绿。 (11/28)
@@ -39,3 +39,4 @@
 - **T6** [done] Phase 4B：Forge/NeoForge 安装器与 Processor 管线、mods.toml 解析、Modrinth 冲突仲裁与 SHA1 更新、UI 四加载器解锁；真机 NeoForge 1.21.4+JEI 进主菜单；158 测试与 fmt/clippy 全绿，代码 commit 4f449ea 已推送。
 - **T7** [done] Phase 4B：实现 Forge/NeoForge 安装器与 Processor 执行引擎，补齐四类加载器，增强模组冲 — Phase 4B 完成：Forge/NeoForge 安装器与 6 个 Processor 真机跑通，JEI 安装/更新与主菜单验证，158 测试及 fmt/clippy 全绿，commit e2c3e52 已推送。 (11/28)
 - **T8** [done] T8 Phase 5：在线/本地 .mrpack 导入与标准导出、launcher.json 全局设置、实例右键生命周期与 --launch；Fabulously Optimized 8.2.0 真机启动（Fabric 41 模组）；165 项测试、fmt/clippy 全绿，代码 commit 8891ea2 已推送。
+- **T9** [done] Phase 5：实现 Modrinth .mrpack 在线/本地导入与实例导出、全局设置 launcher.json、 — Phase 5 完成：在线/本地 .mrpack 导入与标准导出、launcher.json 全局设置、右键生命周期/图标/--launch；Fabulously Optimized 8.2.0 真机 Fabric 41 模组；165 测试与 fmt/clippy 全绿，commit 8891ea2 已推送。 (11/28)
