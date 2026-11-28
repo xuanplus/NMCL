@@ -1262,23 +1262,7 @@ impl NmclApp {
     }
 
     fn filtered_instances(&self) -> Vec<Instance> {
-        self.instances
-            .iter()
-            .filter(|instance| match &self.group_filter {
-                GroupFilter::All => true,
-                GroupFilter::Named(group) => {
-                    instance.config().group.as_deref() == Some(group.as_str())
-                }
-                GroupFilter::Ungrouped => instance
-                    .config()
-                    .group
-                    .as_deref()
-                    .map(str::trim)
-                    .map(str::is_empty)
-                    .unwrap_or(true),
-            })
-            .cloned()
-            .collect()
+        self.instances.to_vec()
     }
 
     fn instance_groups(&self) -> Vec<(String, usize)> {
@@ -1627,10 +1611,8 @@ impl NmclApp {
             cx.notify();
             return;
         }
-        let group = self.add_group.trim();
-        let group = if group.is_empty() { None } else { Some(group) };
         let created = if self.add_loader == LoaderChoice::Vanilla {
-            self.service.create_instance(&name, &version, group)
+            self.service.create_instance(&name, &version, None)
         } else {
             let Some(loader_version) = self.add_loader_selected.clone() else {
                 self.status = format!("请选择 {} 加载器版本", self.add_loader.label());
@@ -1640,7 +1622,7 @@ impl NmclApp {
             self.service.create_modded_instance(
                 &name,
                 &version,
-                group,
+                None,
                 self.add_loader.kind().expect("非原版加载器"),
                 &loader_version,
             )
@@ -1735,12 +1717,10 @@ impl NmclApp {
             }
         };
         let jvm_args = split_shell_like(self.edit_jvm.trim());
-        let group = self.edit_group.trim().to_string();
         let java_path = self.edit_java_path.clone();
         {
             let config = instance.config_mut();
             config.name = name.clone();
-            config.group = if group.is_empty() { None } else { Some(group) };
             if let Err(error) = config.set_memory(min, max) {
                 self.status = format!("保存内存设置失败：{error}");
                 cx.notify();
@@ -2253,7 +2233,6 @@ impl NmclApp {
                 }
                 _ => instance.loader().display_name().to_string(),
             };
-            let group = instance.config().group.clone().unwrap_or_default();
             let icon_key = match instance.config().icon_key.as_str() {
                 "" | "default" => match instance.loader() {
                     ModLoaderKind::Fabric | ModLoaderKind::Quilt => "fabric",
@@ -2367,12 +2346,6 @@ impl NmclApp {
                         .text_xs()
                         .text_color(rgb(theme_muted()))
                         .child(loader.clone())
-                        .child("·")
-                        .child(if group.is_empty() {
-                            "未分组".to_string()
-                        } else {
-                            group.clone()
-                        })
                         .child("·")
                         .child(state.label()),
                 )
@@ -3164,20 +3137,12 @@ impl NmclApp {
 
     fn create_page(&mut self, cx: &mut Context<Self>) -> Div {
         let name = self.add_name.clone();
-        let group = self.add_group.clone();
         let search = self.add_search.clone();
         let name_field = self.text_field(
             "实例名称",
             TextField::AddName,
             "例如 1.21.4 生存",
             &name,
-            cx,
-        );
-        let group_field = self.text_field(
-            "分组（可选）",
-            TextField::AddGroup,
-            "例如 Vanilla",
-            &group,
             cx,
         );
         let search_field = self.text_field(
@@ -3431,8 +3396,7 @@ impl NmclApp {
                             .flex_wrap()
                             .items_end()
                             .gap(px(10.))
-                            .child(div().min_w(px(260.)).flex_1().child(name_field))
-                            .child(div().w(px(240.)).child(group_field)),
+                            .child(div().min_w(px(260.)).flex_1().child(name_field)),
                     )
                     .child(
                         div()
@@ -4146,12 +4110,10 @@ impl NmclApp {
     fn detail_overview(&mut self, instance: &Instance, cx: &mut Context<Self>) -> Div {
         let _ = instance;
         let name = self.edit_name.clone();
-        let group = self.edit_group.clone();
         let min = self.edit_min.clone();
         let max = self.edit_max.clone();
         let jvm = self.edit_jvm.clone();
         let name_field = self.text_field("实例名称", TextField::EditName, "实例名称", &name, cx);
-        let group_field = self.text_field("分组", TextField::EditGroup, "未分组", &group, cx);
         let min_field = self.text_field("最小内存（MB）", TextField::EditMin, "512", &min, cx);
         let max_field = self.text_field("最大内存（MB）", TextField::EditMax, "4096", &max, cx);
         let jvm_field = self.text_field(
@@ -4178,7 +4140,6 @@ impl NmclApp {
             .border_1()
             .border_color(rgb(theme_line()));
         card.child(div().w_full().child(name_field))
-            .child(div().w_full().child(group_field))
             .child(div().w_full().child(min_field))
             .child(div().w_full().child(max_field))
             .child(jvm_field)
@@ -6035,20 +5996,12 @@ impl NmclApp {
 
     fn add_instance_modal(&mut self, cx: &mut Context<Self>) -> Div {
         let name = self.add_name.clone();
-        let group = self.add_group.clone();
         let search = self.add_search.clone();
         let name_field = self.text_field(
             "实例名称",
             TextField::AddName,
             "例如 1.21.4 生存",
             &name,
-            cx,
-        );
-        let group_field = self.text_field(
-            "分组（可选）",
-            TextField::AddGroup,
-            "例如 Vanilla / Modpacks",
-            &group,
             cx,
         );
         let search_field = self.text_field(
@@ -6267,28 +6220,6 @@ impl NmclApp {
                 .into_any_element()
         };
 
-        let group_chip = |label: &str, cx: &mut Context<Self>| {
-            div()
-                .id(SharedString::from(format!("group-chip-{label}")))
-                .px(px(8.))
-                .py(px(3.))
-                .rounded_sm()
-                .bg(rgb(theme_control()))
-                .text_xs()
-                .text_color(rgb(theme_text_secondary()))
-                .cursor_pointer()
-                .hover(|style| style.bg(rgb(theme_control_hover())))
-                .child(label.to_string())
-                .on_click(cx.listener({
-                    let label = label.to_string();
-                    move |this, _, _, cx| {
-                        this.add_group = label.clone();
-                        this.active_field = Some(TextField::AddGroup);
-                        cx.notify();
-                    }
-                }))
-        };
-
         modal_overlay()
             .on_mouse_down(
                 MouseButton::Left,
@@ -6341,29 +6272,7 @@ impl NmclApp {
                                             })),
                                     ),
                             )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_end()
-                                    .gap(px(10.))
-                                    .child(div().flex_1().child(name_field))
-                                    .child(div().w(px(260.)).child(group_field)),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.))
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(rgb(theme_muted()))
-                                            .child("常用分组："),
-                                    )
-                                    .child(group_chip("Vanilla", cx))
-                                    .child(group_chip("Modpacks", cx))
-                                    .child(group_chip("生存", cx)),
-                            )
+                            .child(name_field)
                             .child(
                                 div()
                                     .flex()
@@ -6547,12 +6456,10 @@ impl NmclApp {
 
     fn edit_modal(&mut self, cx: &mut Context<Self>) -> Div {
         let name = self.edit_name.clone();
-        let group = self.edit_group.clone();
         let min = self.edit_min.clone();
         let max = self.edit_max.clone();
         let jvm = self.edit_jvm.clone();
         let name_field = self.text_field("实例名称", TextField::EditName, "实例名称", &name, cx);
-        let group_field = self.text_field("分组", TextField::EditGroup, "未分组", &group, cx);
         let min_field = self.text_field("最小内存（MB）", TextField::EditMin, "512", &min, cx);
         let max_field = self.text_field("最大内存（MB）", TextField::EditMax, "4096", &max, cx);
         let jvm_field = self.text_field(
@@ -6666,8 +6573,7 @@ impl NmclApp {
                                     div()
                                         .flex()
                                         .gap(px(10.))
-                                        .child(div().flex_1().child(name_field))
-                                        .child(div().w(px(200.)).child(group_field)),
+                                        .child(div().flex_1().child(name_field)),
                                 )
                                 .child(
                                     div()

@@ -1,4 +1,4 @@
-<!-- deep-ptc:project-cards v1 next=R1,F27,Q1,T14 -->
+<!-- deep-ptc:project-cards v1 next=R1,F27,Q1,T15 -->
 # Project cards
 
 > Maintained by Deep PTC in DeepSeek Harness: edit in a Deep PTC conversation, view 特点卡片 / Project cards.
@@ -36,7 +36,7 @@
 
 
 ## Phase 5 交付
-<!-- card id=tasks kind=tasks rev=13 updated=2026-11-28T17:03:06.697Z -->
+<!-- card id=tasks kind=tasks rev=14 updated=2026-11-28T17:12:31.714Z -->
 
 - **T1** [done] 在已有的 Cargo Workspace 中从零实现 Phase 1：搭建目录结构与根 Cargo.toml（membe — Phase 1 交付：虚拟 Workspace + launcher-core 六大模块（3000+ 行，42 测试全绿，clippy -D warnings / fmt / check 通过）。 (11/28)
 - **T2** [done] P2 启动链路·核心层：launcher-core 新增 version.rs（inheritsFrom 合并）、ass — P2 启动链路完成：版本合并/启动计划/并发下载/Java 探测/BMCLAPI 镜像，真实拉起 1.21.4 进主菜单；101 测试全绿。 (11/28)
@@ -51,3 +51,4 @@
 - **T11** [done] Phase 6B：launcher-ui 视觉与交互重构 — 创建实例入口移入实例页、统一模态壳、自绘标题栏、41 枚矢量图标、Tab/页面/弹窗/列表动效、单列布局与三档窗口溢出/对齐修复；fmt/clippy 全绿，170 测试通过，提交并保持窗口运行。 (11/29)
 - **T12** [done] 继续改进 NMCL launcher-ui：创建实例入口移入游戏实例 Tab，标题栏融合，添加内容改为弹窗，统一重绘图标 — Phase 6B 完成：实例创建入口移入游戏实例页、统一添加弹窗、自绘标题栏、41 枚矢量图标、进出动效、单列布局与三档窗口对齐修复；fmt/clippy 全绿，170 测试通过，commit 79d0775 已推送，窗口运行中。 (11/29)
 - **T13** [done] G29 继续打磨 launcher-ui：Tab 内容居中、内容图标改为矢量/来源图标、增强 hover 过渡、整合包导 — Phase 6B.1 完成：Tab 居中、内容/来源图标、卡片 hover 过渡、整合包底部导入条与版本选中、设置分隔与数字列对齐；fmt/clippy 全绿、170 测试通过，commit b99c4db + 22128b3 已推送，窗口运行中。 (11/29)
+- **T14** [done] G30 实例页改为居中列表，整合包版本行精简，右键菜单分组，移除实例页副标题并让状态栏显示已安装实例数。 — Phase 6B.2 完成：实例页改为 900px 居中单列列表，版本行精简为单行版本号，右键菜单加分隔线，标题副标题移除，状态栏显示已安装实例数；fmt/clippy 全绿、测试通过，commit d18ef6c 已推送。 (11/29)
